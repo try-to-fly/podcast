@@ -13,6 +13,7 @@ import { PipelineStageName } from '../../types/processing.js';
 import { writeJSON } from '../../utils/file-io.js';
 import { logger } from '../../utils/logger.js';
 import { getReleaseFilePaths } from '../../utils/release-paths.js';
+import { getSegmentsForSynthesis } from '../../utils/script-synthesis.js';
 
 export function createGenerateCommand(): Command {
   const cmd = new Command('generate');
@@ -83,17 +84,18 @@ export function createGenerateCommand(): Command {
         const ttsTimeout = appConfig.getTTSTimeout();
         const ttsClient = new TTSClient();
 
-        logger.startSpinner(`正在合成 ${artifacts.script.segments.length} 个音频片段...`);
+        const segments = getSegmentsForSynthesis(artifacts.script);
+        logger.startSpinner(`正在合成 ${segments.length} 个音频片段...`);
         const audioSegments: AudioSegment[] = [];
 
-        for (let i = 0; i < artifacts.script.segments.length; i++) {
-          const segment = artifacts.script.segments[i];
+        for (let i = 0; i < segments.length; i++) {
+          const segment = segments[i];
           const voice = segment.speaker === 'host'
             ? audioConfig.tts.voices.host
             : audioConfig.tts.voices.guest;
           const audioPath = join(tempDir, `segment-${i}.mp3`);
 
-          logger.updateSpinner(`正在合成片段 ${i + 1}/${artifacts.script.segments.length}...`);
+          logger.updateSpinner(`正在合成片段 ${i + 1}/${segments.length}...`);
           await ttsClient.synthesize(segment.text, audioPath, {
             voice,
             speed: audioConfig.tts.speed,

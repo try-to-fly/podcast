@@ -9,6 +9,7 @@ import { TTSClient } from '../../synthesizers/tts-client.js';
 import { AudioComposer, AudioSegment } from '../../synthesizers/audio-composer.js';
 import { appConfig } from '../config.js';
 import { logger } from '../../utils/logger.js';
+import { getSegmentsForSynthesis } from '../../utils/script-synthesis.js';
 
 export function createSynthesizeCommand(): Command {
   const cmd = new Command('synthesize');
@@ -23,6 +24,7 @@ export function createSynthesizeCommand(): Command {
         // 读取脚本
         const script = await readJSON<PodcastScript>(scriptFile);
         logger.success('播客脚本加载成功');
+        const segments = getSegmentsForSynthesis(script);
 
         // 检查 FFmpeg
         const composer = new AudioComposer();
@@ -44,18 +46,18 @@ export function createSynthesizeCommand(): Command {
         const ttsClient = new TTSClient();
 
         // 合成音频片段
-        logger.startSpinner(`正在合成 ${script.segments.length} 个音频片段...`);
+        logger.startSpinner(`正在合成 ${segments.length} 个音频片段...`);
         const audioSegments: AudioSegment[] = [];
 
-        for (let i = 0; i < script.segments.length; i++) {
-          const segment = script.segments[i];
+        for (let i = 0; i < segments.length; i++) {
+          const segment = segments[i];
           const voice = segment.speaker === 'host'
             ? audioConfig.tts.voices.host
             : audioConfig.tts.voices.guest;
 
           const audioPath = join(tempDir, `segment-${i}.mp3`);
 
-          logger.updateSpinner(`正在合成片段 ${i + 1}/${script.segments.length}...`);
+          logger.updateSpinner(`正在合成片段 ${i + 1}/${segments.length}...`);
           await ttsClient.synthesize(segment.text, audioPath, {
             voice,
             speed: audioConfig.tts.speed,
