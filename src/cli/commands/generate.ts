@@ -79,7 +79,9 @@ export function createGenerateCommand(): Command {
         await fs.mkdir(tempDir, { recursive: true });
 
         const audioConfig = appConfig.getAudioConfig();
-        const ttsClient = new TTSClient(appConfig.getTTSApiKey());
+        const ttsProxy = appConfig.getTTSProxy();
+        const ttsTimeout = appConfig.getTTSTimeout();
+        const ttsClient = new TTSClient();
 
         logger.startSpinner(`正在合成 ${artifacts.script.segments.length} 个音频片段...`);
         const audioSegments: AudioSegment[] = [];
@@ -95,7 +97,9 @@ export function createGenerateCommand(): Command {
           await ttsClient.synthesize(segment.text, audioPath, {
             voice,
             speed: audioConfig.tts.speed,
-            model: 'tts-1'
+            pitch: audioConfig.tts.pitch,
+            proxy: ttsProxy,
+            timeout: ttsTimeout
           });
 
           audioSegments.push({
@@ -121,8 +125,8 @@ export function createGenerateCommand(): Command {
         logger.info(`  - 结构: ${paths.structure}`);
         logger.info(`  - 播客脚本: ${paths.script}`);
         logger.info(`  - 音频文件: ${paths.audio}`);
-      } catch (error: any) {
-        logger.error(`生成失败: ${error.message}`);
+      } catch (error: unknown) {
+        logger.error(`生成失败: ${formatErrorMessage(error)}`);
         process.exit(1);
       }
     });
@@ -148,4 +152,20 @@ function parseForceStages(value?: string): PipelineStageName[] {
   }
 
   return stages;
+}
+
+function formatErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+
+  if (typeof error === 'string' && error.trim()) {
+    return error;
+  }
+
+  if (error && typeof error === 'object') {
+    return JSON.stringify(error);
+  }
+
+  return '未知错误';
 }

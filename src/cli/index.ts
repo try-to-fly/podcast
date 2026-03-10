@@ -28,9 +28,10 @@ configCmd
   .description('初始化配置')
   .action(() => {
     logger.info('配置已初始化');
-    logger.info('请设置 API 密钥:');
+    logger.info('请设置 LLM API 密钥:');
     logger.info('  podcast config set llm.apiKey <your-openai-key>');
-    logger.info('  podcast config set tts.apiKey <your-tts-key>');
+    logger.info('如需代理可选设置:');
+    logger.info('  podcast config set tts.proxy http://127.0.0.1:7890');
   });
 
 configCmd

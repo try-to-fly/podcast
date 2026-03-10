@@ -1,7 +1,11 @@
 // 配置管理
 
 import Configstore from "configstore";
-import { DEFAULT_AUDIO_CONFIG, AudioConfig } from "../types/audio-config.js";
+import {
+  DEFAULT_AUDIO_CONFIG,
+  AudioConfig,
+  normalizeAudioConfig,
+} from "../types/audio-config.js";
 
 const config = new Configstore("podcast-generator", {
   llm: {
@@ -11,9 +15,9 @@ const config = new Configstore("podcast-generator", {
     baseUrl: "",
   },
   tts: {
-    provider: "openai",
-    apiKey: "",
-    model: "tts-1",
+    provider: "edge",
+    proxy: "",
+    timeout: 90000,
   },
   audio: DEFAULT_AUDIO_CONFIG,
 });
@@ -50,10 +54,6 @@ export class Config {
       missing.push("llm.apiKey");
     }
 
-    if (!this.get("tts.apiKey")) {
-      missing.push("tts.apiKey");
-    }
-
     return {
       valid: missing.length === 0,
       missing,
@@ -87,24 +87,49 @@ export class Config {
     return this.get("llm.model") || "gpt-4-turbo-preview";
   }
 
-  /**
-   * 获取 TTS API Key
-   */
-  getTTSApiKey(): string {
-    const key = this.get("tts.apiKey");
-    if (!key) {
-      throw new Error(
-        "TTS API Key 未配置，请运行: podcast config set tts.apiKey <key>",
-      );
+  getTTSProxy(): string | undefined {
+    return this.get("tts.proxy") || undefined;
+  }
+
+  getTTSTimeout(): number {
+    const timeout = this.get("tts.timeout");
+    if (typeof timeout === "number") {
+      return timeout;
     }
-    return key;
+
+    if (typeof timeout === "string") {
+      const parsed = Number(timeout);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return parsed;
+      }
+    }
+
+    return 90000;
   }
 
   /**
    * 获取音频配置
    */
   getAudioConfig(): AudioConfig {
-    return this.get("audio") || DEFAULT_AUDIO_CONFIG;
+    const normalized = normalizeAudioConfig(this.get("audio"));
+    const stored = this.get("audio");
+
+    if (JSON.stringify(stored) !== JSON.stringify(normalized)) {
+      config.set("audio", normalized);
+    }
+
+    const ttsConfig = this.get("tts");
+    const expectedTTSConfig = {
+      provider: "edge",
+      proxy: typeof ttsConfig?.proxy === "string" ? ttsConfig.proxy : "",
+      timeout: this.getTTSTimeout(),
+    };
+
+    if (JSON.stringify(ttsConfig) !== JSON.stringify(expectedTTSConfig)) {
+      config.set("tts", expectedTTSConfig);
+    }
+
+    return normalized;
   }
 }
 

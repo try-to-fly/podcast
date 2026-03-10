@@ -32,15 +32,16 @@ export function createSynthesizeCommand(): Command {
         }
 
         // 获取配置
-        const apiKey = appConfig.getTTSApiKey();
         const audioConfig = appConfig.getAudioConfig();
+        const ttsProxy = appConfig.getTTSProxy();
+        const ttsTimeout = appConfig.getTTSTimeout();
 
         // 创建临时目录
         const tempDir = join(process.cwd(), 'data', 'temp', `${Date.now()}`);
         await fs.mkdir(tempDir, { recursive: true });
 
         // 初始化 TTS 客户端
-        const ttsClient = new TTSClient(apiKey);
+        const ttsClient = new TTSClient();
 
         // 合成音频片段
         logger.startSpinner(`正在合成 ${script.segments.length} 个音频片段...`);
@@ -58,7 +59,9 @@ export function createSynthesizeCommand(): Command {
           await ttsClient.synthesize(segment.text, audioPath, {
             voice,
             speed: audioConfig.tts.speed,
-            model: 'tts-1'
+            pitch: audioConfig.tts.pitch,
+            proxy: ttsProxy,
+            timeout: ttsTimeout
           });
 
           audioSegments.push({
@@ -84,11 +87,27 @@ export function createSynthesizeCommand(): Command {
         logger.succeedSpinner('临时文件清理完成');
 
         logger.success(`播客音频已保存到: ${outputPath}`);
-      } catch (error: any) {
-        logger.error(`合成失败: ${error.message}`);
+      } catch (error: unknown) {
+        logger.error(`合成失败: ${formatErrorMessage(error)}`);
         process.exit(1);
       }
     });
 
   return cmd;
+}
+
+function formatErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+
+  if (typeof error === 'string' && error.trim()) {
+    return error;
+  }
+
+  if (error && typeof error === 'object') {
+    return JSON.stringify(error);
+  }
+
+  return '未知错误';
 }

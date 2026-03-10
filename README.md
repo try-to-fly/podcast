@@ -7,7 +7,7 @@
 - 🎯 自动采集 GitHub Release Note 及关联 PR/Issue 的完整上下文
 - 🧠 智能过滤和聚类，突出新功能和重要修复
 - 🎙️ 生成问答式播客脚本，符合对话节奏
-- 🔊 输出高质量音频，包含合理的停顿和语调
+- 🔊 使用 Edge TTS 输出双人播客音频，包含合理的停顿和语调
 
 ## 架构设计
 
@@ -39,8 +39,15 @@ pnpm dev config init
 
 # 设置 API 密钥
 pnpm dev config set llm.apiKey <your-openai-key>
-pnpm dev config set tts.apiKey <your-tts-key>
+
+# 如需走代理（可选）
+pnpm dev config set tts.proxy http://127.0.0.1:7890
 ```
+
+默认 TTS 音色为“女主持提问 + 男嘉宾回答”：
+
+- `host`: `zh-CN-XiaoxiaoNeural`
+- `guest`: `zh-CN-YunxiNeural`
 
 ## 使用方法
 

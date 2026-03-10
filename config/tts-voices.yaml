@@ -1,19 +1,17 @@
 # TTS 语音配置
 
-# OpenAI TTS 可用语音
-openai:
+# Edge TTS 可用语音
+edge:
   voices:
-    - alloy      # 中性、平衡
-    - echo       # 男性、清晰
-    - fable      # 英式、戏剧化
-    - onyx       # 男性、深沉
-    - nova       # 女性、活泼
-    - shimmer    # 女性、温暖
+    - zh-CN-XiaoxiaoNeural   # 女声、自然
+    - zh-CN-XiaoyiNeural     # 女声、明亮
+    - zh-CN-YunxiNeural      # 男声、沉稳
+    - zh-CN-YunyangNeural    # 男声、播音感
 
   # 推荐配置
   recommended:
-    host: alloy
-    guest: echo
+    host: zh-CN-XiaoxiaoNeural
+    guest: zh-CN-YunxiNeural
     speed: 1.0
 
 # Google Cloud TTS（备选）

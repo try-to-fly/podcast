@@ -2,7 +2,7 @@
 
 export interface AudioConfig {
   tts: {
-    provider: 'openai' | 'google' | 'azure';
+    provider: 'edge' | 'openai' | 'google' | 'azure';
     voices: {
       host: string;
       guest: string;
@@ -24,10 +24,10 @@ export interface AudioConfig {
 
 export const DEFAULT_AUDIO_CONFIG: AudioConfig = {
   tts: {
-    provider: 'openai',
+    provider: 'edge',
     voices: {
-      host: 'alloy',
-      guest: 'echo'
+      host: 'zh-CN-XiaoxiaoNeural',
+      guest: 'zh-CN-YunxiNeural'
     },
     speed: 1.0,
     pitch: 1.0
@@ -43,3 +43,37 @@ export const DEFAULT_AUDIO_CONFIG: AudioConfig = {
     qaGap: 800               // 问答间隔
   }
 };
+
+const EDGE_VOICE_PATTERN = /^[a-z]{2}-[A-Z]{2}-[\w]+Neural$/;
+
+export function isEdgeVoice(value: unknown): value is string {
+  return typeof value === 'string' && EDGE_VOICE_PATTERN.test(value);
+}
+
+export function normalizeAudioConfig(config?: Partial<AudioConfig> | null): AudioConfig {
+  return {
+    ...DEFAULT_AUDIO_CONFIG,
+    ...config,
+    tts: {
+      ...DEFAULT_AUDIO_CONFIG.tts,
+      ...config?.tts,
+      provider: 'edge',
+      voices: {
+        host: isEdgeVoice(config?.tts?.voices?.host)
+          ? config.tts!.voices.host
+          : DEFAULT_AUDIO_CONFIG.tts.voices.host,
+        guest: isEdgeVoice(config?.tts?.voices?.guest)
+          ? config.tts!.voices.guest
+          : DEFAULT_AUDIO_CONFIG.tts.voices.guest
+      }
+    },
+    ffmpeg: {
+      ...DEFAULT_AUDIO_CONFIG.ffmpeg,
+      ...config?.ffmpeg
+    },
+    timing: {
+      ...DEFAULT_AUDIO_CONFIG.timing,
+      ...config?.timing
+    }
+  };
+}
