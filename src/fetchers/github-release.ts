@@ -20,6 +20,16 @@ export class GitHubReleaseFetcher extends BaseFetcher<RawReleaseData> {
     const release = await ghCli.getRelease(repo, version);
     logger.updateSpinner('正在解析 Release Note...');
 
+    // 验证 Release Note 格式
+    const hasMarkdownLinks = /\[#\d+\]\(https:\/\/github\.com/.test(release.body);
+    if (!hasMarkdownLinks) {
+      logger.stopSpinner();
+      logger.warn('⚠️  Release Note 不包含 Markdown 链接格式');
+      logger.warn('   这可能导致无法准确区分 PR 和 Issue');
+      logger.warn('   将使用智能类型判断来补偿');
+      logger.startSpinner('正在解析 Release Note...');
+    }
+
     // 解析 Release Note
     const categories = this.parseReleaseNote(release.body);
 
@@ -138,14 +148,23 @@ export class GitHubReleaseFetcher extends BaseFetcher<RawReleaseData> {
       }
     }
 
+    // 调试日志：显示找到的 Markdown 链接数量
+    const totalLinks = prNumbers.size + issueNumbers.size;
+    if (totalLinks > 0) {
+      logger.info(`从 Markdown 链接中提取到 ${prNumbers.size} 个 PR 和 ${issueNumbers.size} 个 Issue`);
+    }
+
     // 如果没有找到链接，回退到简单的 #123 匹配
-    // 这种情况下默认当作 PR 处理
+    // 注意：这种情况下无法区分 PR 和 Issue，会暂时标记为 PR
+    // 在获取详情时会通过 API 智能判断实际类型
     if (prNumbers.size === 0 && issueNumbers.size === 0) {
+      logger.warn('未找到 Markdown 链接格式，使用回退方案（无法区分 PR/Issue 类型）');
       const simpleMatches = body.matchAll(/#(\d+)/g);
       for (const match of simpleMatches) {
         const num = parseInt(match[1]);
         prNumbers.add(num);
       }
+      logger.info(`从简单 #编号 格式中提取到 ${prNumbers.size} 个编号（将通过 API 智能判断类型）`);
     }
 
     return {
