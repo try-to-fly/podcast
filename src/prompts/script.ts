@@ -28,7 +28,12 @@ ${JSON.stringify(summaries.items, null, 2)}
 ${JSON.stringify(grouped.groups, null, 2)}
 
 # 叙事结构
-${JSON.stringify(structure, null, 2)}
+${JSON.stringify({
+  storyArc: structure.storyArc,
+  hook: structure.hook,
+  closing: structure.closing,
+  segments: structure.segments,
+}, null, 2)}
 
 # 写作要求
 1. 全文使用自然、流畅、口语化的中文。

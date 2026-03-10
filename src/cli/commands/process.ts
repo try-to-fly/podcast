@@ -6,7 +6,7 @@ import { appConfig } from '../config.js';
 import { LLMPipeline } from '../../services/llm-pipeline.js';
 import { ReleasePreprocessor } from '../../services/preprocessor.js';
 import { RawReleaseData } from '../../types/raw-data.js';
-import { PreprocessedReleaseData } from '../../types/processing.js';
+import { PipelineStageName, PreprocessedReleaseData } from '../../types/processing.js';
 import { fileExists, readJSON, writeJSON } from '../../utils/file-io.js';
 import { logger } from '../../utils/logger.js';
 import { getReleaseFilePaths } from '../../utils/release-paths.js';
@@ -52,10 +52,18 @@ export function createProcessCommand(): Command {
     .option('--input <path>', '预处理数据文件路径')
     .option('--processed-dir <path>', 'summary/grouped/structure 输出目录')
     .option('--script-output <path>', '最终脚本输出文件路径')
+    .option('--no-cache', '禁用阶段缓存')
+    .option('--force <stages>', '强制重跑指定阶段，支持 summary,grouped,structure,script')
     .action(async (
       repo: string,
       version: string,
-      options: { input?: string; processedDir?: string; scriptOutput?: string },
+      options: {
+        input?: string;
+        processedDir?: string;
+        scriptOutput?: string;
+        cache: boolean;
+        force?: string;
+      },
     ) => {
       try {
         const paths = getReleaseFilePaths(repo, version);
@@ -75,12 +83,16 @@ export function createProcessCommand(): Command {
           appConfig.getLLMModel(),
           appConfig.getLLMBaseUrl(),
         );
-        const artifacts = await pipeline.process(preprocessed);
-
-        await writeJSON(summaryPath, artifacts.summary);
-        await writeJSON(groupedPath, artifacts.grouped);
-        await writeJSON(structurePath, artifacts.structure);
-        await writeJSON(scriptPath, artifacts.script);
+        const artifacts = await pipeline.process(preprocessed, {
+          useCache: options.cache,
+          forceStages: parseForceStages(options.force),
+          stagePaths: {
+            summary: summaryPath,
+            grouped: groupedPath,
+            structure: structurePath,
+            script: scriptPath,
+          }
+        });
 
         logger.success(`多阶段加工完成`);
         logger.info(`输出文件:`);
@@ -105,4 +117,24 @@ async function assertFileExists(filePath: string, errorMessage: string): Promise
   if (!(await fileExists(filePath))) {
     throw new Error(`${errorMessage}: ${filePath}`);
   }
+}
+
+function parseForceStages(value?: string): PipelineStageName[] {
+  if (!value) {
+    return [];
+  }
+
+  const allowed = new Set<PipelineStageName>(['summary', 'grouped', 'structure', 'script']);
+  const stages = value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean) as PipelineStageName[];
+
+  for (const stage of stages) {
+    if (!allowed.has(stage)) {
+      throw new Error(`无效阶段: ${stage}，可选值为 summary, grouped, structure, script`);
+    }
+  }
+
+  return stages;
 }

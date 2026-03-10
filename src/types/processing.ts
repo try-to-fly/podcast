@@ -1,5 +1,14 @@
 import { RawReleaseData } from "./raw-data.js";
 
+export type PipelineStageName = "summary" | "grouped" | "structure" | "script";
+
+export interface StageCacheMetadata {
+  key: string;
+  stage: PipelineStageName;
+  savedAt: string;
+  model: string;
+}
+
 export type ReleaseSourceType = "pr" | "issue" | "release-note";
 
 export type ChangeType =
@@ -87,6 +96,7 @@ export interface SummaryStageResult {
     generatedAt: string;
     totalItems: number;
     batches: number;
+    cache?: StageCacheMetadata;
   };
   items: SummaryStageItem[];
 }
@@ -108,6 +118,7 @@ export interface GroupedStageResult {
     version: string;
     generatedAt: string;
     totalGroups: number;
+    cache?: StageCacheMetadata;
   };
   groups: TopicGroup[];
 }
@@ -130,6 +141,7 @@ export interface NarrativeStructureStageResult {
     version: string;
     generatedAt: string;
     segmentCount: number;
+    cache?: StageCacheMetadata;
   };
   storyArc: string;
   hook: string;

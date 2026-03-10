@@ -9,6 +9,7 @@ import { LLMPipeline } from '../../services/llm-pipeline.js';
 import { ReleasePreprocessor } from '../../services/preprocessor.js';
 import { AudioComposer, AudioSegment } from '../../synthesizers/audio-composer.js';
 import { TTSClient } from '../../synthesizers/tts-client.js';
+import { PipelineStageName } from '../../types/processing.js';
 import { writeJSON } from '../../utils/file-io.js';
 import { logger } from '../../utils/logger.js';
 import { getReleaseFilePaths } from '../../utils/release-paths.js';
@@ -20,7 +21,13 @@ export function createGenerateCommand(): Command {
   cmd
     .command('github-release <repo> <version>')
     .description('从 GitHub Release 一键生成播客')
-    .action(async (repo: string, version: string) => {
+    .option('--no-cache', '禁用 LLM 阶段缓存')
+    .option('--force <stages>', '强制重跑指定阶段，支持 summary,grouped,structure,script')
+    .action(async (
+      repo: string,
+      version: string,
+      options: { cache: boolean; force?: string },
+    ) => {
       try {
         logger.info(`开始生成播客: ${repo} ${version}`);
 
@@ -49,11 +56,16 @@ export function createGenerateCommand(): Command {
           appConfig.getLLMModel(),
           appConfig.getLLMBaseUrl(),
         );
-        const artifacts = await pipeline.process(preprocessed);
-        await writeJSON(paths.summary, artifacts.summary);
-        await writeJSON(paths.grouped, artifacts.grouped);
-        await writeJSON(paths.structure, artifacts.structure);
-        await writeJSON(paths.script, artifacts.script);
+        const artifacts = await pipeline.process(preprocessed, {
+          useCache: options.cache,
+          forceStages: parseForceStages(options.force),
+          stagePaths: {
+            summary: paths.summary,
+            grouped: paths.grouped,
+            structure: paths.structure,
+            script: paths.script,
+          }
+        });
         logger.success(`播客脚本已保存: ${paths.script}`);
 
         logger.info('\n[阶段4/4] TTS 转换');
@@ -116,4 +128,24 @@ export function createGenerateCommand(): Command {
     });
 
   return cmd;
+}
+
+function parseForceStages(value?: string): PipelineStageName[] {
+  if (!value) {
+    return [];
+  }
+
+  const allowed = new Set<PipelineStageName>(['summary', 'grouped', 'structure', 'script']);
+  const stages = value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean) as PipelineStageName[];
+
+  for (const stage of stages) {
+    if (!allowed.has(stage)) {
+      throw new Error(`无效阶段: ${stage}，可选值为 summary, grouped, structure, script`);
+    }
+  }
+
+  return stages;
 }

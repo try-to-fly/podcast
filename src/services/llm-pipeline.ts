@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { LLMClient } from "../processors/llm/client.js";
 import {
   GROUPING_SYSTEM_PROMPT,
@@ -13,13 +14,48 @@ import { PodcastScript } from "../types/podcast-script.js";
 import {
   GroupedStageResult,
   NarrativeStructureStageResult,
+  PipelineStageName,
   PreprocessedReleaseData,
   PreprocessedReleaseItem,
+  StageCacheMetadata,
   SummaryStageItem,
   SummaryStageResult,
   TopicGroup,
 } from "../types/processing.js";
+import { fileExists, readJSON, writeJSON } from "../utils/file-io.js";
 import { logger } from "../utils/logger.js";
+
+const STAGE_LABELS: Record<PipelineStageName, string> = {
+  summary: "摘要",
+  grouped: "主题分组",
+  structure: "叙事结构",
+  script: "脚本",
+};
+
+interface JSONLLMClient {
+  generateJSON<T>(
+    prompt: string,
+    options?: {
+      systemPrompt?: string;
+      model?: string;
+      temperature?: number;
+      maxTokens?: number;
+    },
+  ): Promise<T>;
+}
+
+export interface PipelineStagePaths {
+  summary: string;
+  grouped: string;
+  structure: string;
+  script: string;
+}
+
+export interface LLMPipelineProcessOptions {
+  stagePaths?: PipelineStagePaths;
+  useCache?: boolean;
+  forceStages?: PipelineStageName[];
+}
 
 export interface LLMPipelineArtifacts {
   summary: SummaryStageResult;
@@ -29,25 +65,48 @@ export interface LLMPipelineArtifacts {
 }
 
 export class LLMPipeline {
-  private llmClient: LLMClient;
+  private llmClient: JSONLLMClient;
 
   constructor(
     apiKey: string,
     private readonly model: string,
     baseUrl?: string,
+    llmClient?: JSONLLMClient,
   ) {
-    this.llmClient = new LLMClient(apiKey, baseUrl);
+    this.llmClient = llmClient || new LLMClient(apiKey, baseUrl);
   }
 
-  async process(input: PreprocessedReleaseData): Promise<LLMPipelineArtifacts> {
+  async process(
+    input: PreprocessedReleaseData,
+    options: LLMPipelineProcessOptions = {},
+  ): Promise<LLMPipelineArtifacts> {
     if (input.items.length === 0) {
       throw new Error("预处理结果为空，无法继续生成脚本");
     }
 
-    const summary = await this.runSummaryStage(input);
-    const grouped = await this.runGroupingStage(input, summary);
-    const structure = await this.runStructureStage(input, summary, grouped);
-    const script = await this.runScriptStage(input, summary, grouped, structure);
+    const useCache = options.useCache ?? true;
+    const forceStages = this.expandForcedStages(options.forceStages || []);
+
+    const summary = await this.runSummaryStage(input, {
+      path: options.stagePaths?.summary,
+      useCache,
+      force: forceStages.has("summary"),
+    });
+    const grouped = await this.runGroupingStage(input, summary, {
+      path: options.stagePaths?.grouped,
+      useCache,
+      force: forceStages.has("grouped"),
+    });
+    const structure = await this.runStructureStage(input, summary, grouped, {
+      path: options.stagePaths?.structure,
+      useCache,
+      force: forceStages.has("structure"),
+    });
+    const script = await this.runScriptStage(input, summary, grouped, structure, {
+      path: options.stagePaths?.script,
+      useCache,
+      force: forceStages.has("script"),
+    });
 
     return {
       summary,
@@ -59,31 +118,61 @@ export class LLMPipeline {
 
   private async runSummaryStage(
     input: PreprocessedReleaseData,
+    options: { path?: string; useCache: boolean; force: boolean },
   ): Promise<SummaryStageResult> {
     logger.startSpinner("阶段 2.1/4：LLM 正在理解内容并生成摘要...");
 
     try {
       const batchSize = 12;
       const batches = this.chunk(input.items, batchSize);
+      const prompts = batches.map((batch) =>
+        buildSummaryPrompt(input.metadata.repository, input.metadata.version, batch),
+      );
+      const cacheKey = this.createCacheKey("summary", {
+        prompts,
+        systemPrompt: SUMMARY_SYSTEM_PROMPT,
+        model: this.model,
+        temperature: 0.2,
+        maxTokens: 3000,
+      });
+
+      const cached = await this.tryReadStageCache<SummaryStageResult>(
+        "summary",
+        options.path,
+        cacheKey,
+        (value) => {
+          if (!Array.isArray(value.items)) {
+            throw new Error("摘要缓存格式不正确");
+          }
+        },
+        options.useCache,
+        options.force,
+      );
+      if (cached) {
+        logger.succeedSpinner(`摘要阶段命中缓存，共 ${cached.items.length} 条`);
+        return cached;
+      }
+
       const items: SummaryStageItem[] = [];
 
-      for (const batch of batches) {
-        const prompt = buildSummaryPrompt(
-          input.metadata.repository,
-          input.metadata.version,
-          batch,
+      for (const [index, batch] of batches.entries()) {
+        logger.updateSpinner(
+          `阶段 2.1/4：LLM 正在理解内容并生成摘要... (${index + 1}/${batches.length})`,
         );
-        const response = await this.llmClient.generateJSON<{ items: SummaryStageItem[] }>(prompt, {
-          systemPrompt: SUMMARY_SYSTEM_PROMPT,
-          model: this.model,
-          temperature: 0.2,
-          maxTokens: 3000,
-        });
+        const response = await this.llmClient.generateJSON<{ items: SummaryStageItem[] }>(
+          prompts[index],
+          {
+            systemPrompt: SUMMARY_SYSTEM_PROMPT,
+            model: this.model,
+            temperature: 0.2,
+            maxTokens: 3000,
+          },
+        );
 
         items.push(...this.normalizeSummaryItems(batch, response.items || []));
       }
 
-      const result: SummaryStageResult = {
+      const result = this.attachCacheToStage("summary", {
         metadata: {
           repository: input.metadata.repository,
           version: input.metadata.version,
@@ -92,8 +181,9 @@ export class LLMPipeline {
           batches: batches.length,
         },
         items,
-      };
+      }, cacheKey);
 
+      await this.persistStageResult("summary", options.path, result);
       logger.succeedSpinner(`摘要阶段完成，共 ${items.length} 条`);
       return result;
     } catch (error) {
@@ -105,6 +195,7 @@ export class LLMPipeline {
   private async runGroupingStage(
     input: PreprocessedReleaseData,
     summary: SummaryStageResult,
+    options: { path?: string; useCache: boolean; force: boolean },
   ): Promise<GroupedStageResult> {
     logger.startSpinner("阶段 2.2/4：LLM 正在做主题分组...");
 
@@ -114,6 +205,31 @@ export class LLMPipeline {
         input.metadata.version,
         summary.items,
       );
+      const cacheKey = this.createCacheKey("grouped", {
+        prompt,
+        systemPrompt: GROUPING_SYSTEM_PROMPT,
+        model: this.model,
+        temperature: 0.25,
+        maxTokens: 2500,
+      });
+
+      const cached = await this.tryReadStageCache<GroupedStageResult>(
+        "grouped",
+        options.path,
+        cacheKey,
+        (value) => {
+          if (!Array.isArray(value.groups)) {
+            throw new Error("分组缓存格式不正确");
+          }
+        },
+        options.useCache,
+        options.force,
+      );
+      if (cached) {
+        logger.succeedSpinner(`主题分组命中缓存，共 ${cached.groups.length} 组`);
+        return cached;
+      }
+
       const response = await this.llmClient.generateJSON<{ groups: TopicGroup[] }>(prompt, {
         systemPrompt: GROUPING_SYSTEM_PROMPT,
         model: this.model,
@@ -122,7 +238,7 @@ export class LLMPipeline {
       });
 
       const groups = this.normalizeGroups(summary, response.groups || []);
-      const result: GroupedStageResult = {
+      const result = this.attachCacheToStage("grouped", {
         metadata: {
           repository: input.metadata.repository,
           version: input.metadata.version,
@@ -130,8 +246,9 @@ export class LLMPipeline {
           totalGroups: groups.length,
         },
         groups,
-      };
+      }, cacheKey);
 
+      await this.persistStageResult("grouped", options.path, result);
       logger.succeedSpinner(`主题分组完成，共 ${groups.length} 组`);
       return result;
     } catch (error) {
@@ -144,6 +261,7 @@ export class LLMPipeline {
     input: PreprocessedReleaseData,
     summary: SummaryStageResult,
     grouped: GroupedStageResult,
+    options: { path?: string; useCache: boolean; force: boolean },
   ): Promise<NarrativeStructureStageResult> {
     logger.startSpinner("阶段 2.3/4：LLM 正在设计叙事结构...");
 
@@ -154,6 +272,31 @@ export class LLMPipeline {
         grouped,
         summary,
       );
+      const cacheKey = this.createCacheKey("structure", {
+        prompt,
+        systemPrompt: STRUCTURE_SYSTEM_PROMPT,
+        model: this.model,
+        temperature: 0.35,
+        maxTokens: 2500,
+      });
+
+      const cached = await this.tryReadStageCache<NarrativeStructureStageResult>(
+        "structure",
+        options.path,
+        cacheKey,
+        (value) => {
+          if (!Array.isArray(value.segments)) {
+            throw new Error("结构缓存格式不正确");
+          }
+        },
+        options.useCache,
+        options.force,
+      );
+      if (cached) {
+        logger.succeedSpinner(`叙事结构命中缓存，共 ${cached.segments.length} 个段落规划`);
+        return cached;
+      }
+
       const response = await this.llmClient.generateJSON<NarrativeStructureStageResult>(prompt, {
         systemPrompt: STRUCTURE_SYSTEM_PROMPT,
         model: this.model,
@@ -161,7 +304,12 @@ export class LLMPipeline {
         maxTokens: 2500,
       });
 
-      const result = this.normalizeStructure(grouped, response);
+      const result = this.attachCacheToStage(
+        "structure",
+        this.normalizeStructure(grouped, response),
+        cacheKey,
+      );
+      await this.persistStageResult("structure", options.path, result);
       logger.succeedSpinner(`叙事结构完成，共 ${result.segments.length} 个段落规划`);
       return result;
     } catch (error) {
@@ -175,6 +323,7 @@ export class LLMPipeline {
     summary: SummaryStageResult,
     grouped: GroupedStageResult,
     structure: NarrativeStructureStageResult,
+    options: { path?: string; useCache: boolean; force: boolean },
   ): Promise<PodcastScript> {
     logger.startSpinner("阶段 2.4/4：LLM 正在生成最终播客脚本...");
 
@@ -186,6 +335,27 @@ export class LLMPipeline {
         grouped,
         structure,
       );
+      const cacheKey = this.createCacheKey("script", {
+        prompt,
+        systemPrompt: SCRIPT_SYSTEM_PROMPT,
+        model: this.model,
+        temperature: 0.55,
+        maxTokens: 4000,
+      });
+
+      const cached = await this.tryReadStageCache<PodcastScript>(
+        "script",
+        options.path,
+        cacheKey,
+        (value) => this.validateScript(value),
+        options.useCache,
+        options.force,
+      );
+      if (cached) {
+        logger.succeedSpinner(`脚本阶段命中缓存，共 ${cached.segments.length} 个片段`);
+        return cached;
+      }
+
       const script = await this.llmClient.generateJSON<PodcastScript>(prompt, {
         systemPrompt: SCRIPT_SYSTEM_PROMPT,
         model: this.model,
@@ -194,12 +364,102 @@ export class LLMPipeline {
       });
 
       this.validateScript(script);
-      logger.succeedSpinner(`脚本生成完成，共 ${script.segments.length} 个片段`);
-      return script;
+      const result = this.attachCacheToStage("script", script, cacheKey);
+      await this.persistStageResult("script", options.path, result);
+      logger.succeedSpinner(`脚本生成完成，共 ${result.segments.length} 个片段`);
+      return result;
     } catch (error) {
       logger.failSpinner("脚本生成失败");
       throw error;
     }
+  }
+
+  private async tryReadStageCache<T extends { metadata?: { cache?: StageCacheMetadata } }>(
+    stage: PipelineStageName,
+    path: string | undefined,
+    cacheKey: string,
+    validate: (value: T) => void,
+    useCache: boolean,
+    force: boolean,
+  ): Promise<T | null> {
+    if (!useCache || force || !path || !(await fileExists(path))) {
+      return null;
+    }
+
+    try {
+      const cached = await readJSON<T>(path);
+      validate(cached);
+
+      if (cached.metadata?.cache?.key !== cacheKey) {
+        return null;
+      }
+
+      logger.info(`${STAGE_LABELS[stage]}阶段已复用缓存: ${path}`);
+      return cached;
+    } catch (error: any) {
+      logger.warn(`${STAGE_LABELS[stage]}缓存不可用，将重新生成: ${error.message}`);
+      return null;
+    }
+  }
+
+  private async persistStageResult<T>(
+    stage: PipelineStageName,
+    path: string | undefined,
+    result: T,
+  ): Promise<void> {
+    if (!path) {
+      return;
+    }
+
+    await writeJSON(path, result);
+    logger.info(`${STAGE_LABELS[stage]}阶段结果已保存: ${path}`);
+  }
+
+  private attachCacheToStage<T extends { metadata: Record<string, unknown> }>(
+    stage: PipelineStageName,
+    result: T,
+    cacheKey: string,
+  ): T {
+    return {
+      ...result,
+      metadata: {
+        ...result.metadata,
+        cache: {
+          key: cacheKey,
+          stage,
+          savedAt: new Date().toISOString(),
+          model: this.model,
+        },
+      },
+    };
+  }
+
+  private createCacheKey(stage: PipelineStageName, payload: Record<string, unknown>): string {
+    return createHash("sha256")
+      .update(JSON.stringify({ stage, payload }))
+      .digest("hex");
+  }
+
+  private expandForcedStages(stages: PipelineStageName[]): Set<PipelineStageName> {
+    const expanded = new Set<PipelineStageName>();
+
+    for (const stage of stages) {
+      expanded.add(stage);
+      if (stage === "summary") {
+        expanded.add("grouped");
+        expanded.add("structure");
+        expanded.add("script");
+      }
+      if (stage === "grouped") {
+        expanded.add("structure");
+        expanded.add("script");
+      }
+      if (stage === "structure") {
+        expanded.add("script");
+      }
+    }
+
+    return expanded;
   }
 
   private normalizeSummaryItems(
@@ -307,15 +567,9 @@ export class LLMPipeline {
         generatedAt: new Date().toISOString(),
         segmentCount: segments.length,
       },
-      storyArc:
-        structure.storyArc?.trim() ||
-        fallback.storyArc,
-      hook:
-        structure.hook?.trim() ||
-        fallback.hook,
-      closing:
-        structure.closing?.trim() ||
-        fallback.closing,
+      storyArc: structure.storyArc?.trim() || fallback.storyArc,
+      hook: structure.hook?.trim() || fallback.hook,
+      closing: structure.closing?.trim() || fallback.closing,
       segments,
     };
   }
@@ -386,7 +640,9 @@ export class LLMPipeline {
 
   private ensureStringArray(value: unknown, fallback: string[]): string[] {
     if (Array.isArray(value)) {
-      return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+      return value.filter(
+        (item): item is string => typeof item === "string" && item.trim().length > 0,
+      );
     }
 
     return fallback;

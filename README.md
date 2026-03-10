@@ -56,9 +56,21 @@ pnpm dev process preprocess openclaw/openclaw v2026.3.8
 # 阶段2: 多阶段 LLM 生成脚本
 pnpm dev process generate-script openclaw/openclaw v2026.3.8
 
+# 如果只想重跑后半段，可强制指定阶段
+pnpm dev process generate-script openclaw/openclaw v2026.3.8 --force structure
+
+# 如需完全跳过缓存
+pnpm dev process generate-script openclaw/openclaw v2026.3.8 --no-cache
+
 # 阶段3: 合成音频
 pnpm dev synthesize data/scripts/openclaw-v2026.3.8-script.json
 ```
+
+说明：
+
+- 阶段 2 的 `summary`、`grouped`、`structure`、`script` 都会在完成后立即写盘
+- 再次运行时会自动复用缓存；如果 prompt 或输入变化，缓存会自动失效
+- `--force summary|grouped|structure|script` 会从指定阶段开始重跑，并级联重跑下游阶段
 
 ### 一键生成
 

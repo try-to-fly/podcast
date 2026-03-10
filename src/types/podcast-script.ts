@@ -1,11 +1,14 @@
 // 播客脚本格式定义
 
+import { StageCacheMetadata } from "./processing.js";
+
 export interface PodcastScript {
   metadata: {
     title: string;
     description: string;
     duration: number;        // 预估时长（秒）
     generatedAt: string;
+    cache?: StageCacheMetadata;
   };
   segments: Segment[];
 }
