@@ -96,6 +96,22 @@ export interface SummaryStageResult {
     generatedAt: string;
     totalItems: number;
     batches: number;
+    /**
+     * 断点续跑用：预期的条目总数（与输入 items 长度一致）。
+     */
+    expectedTotalItems?: number;
+    /**
+     * 断点续跑用：已完成的条目数量。
+     */
+    completedItems?: number;
+    /**
+     * 断点续跑用：已完成的批次数。
+     */
+    completedBatches?: number;
+    /**
+     * 处理参数（便于排查问题，不参与业务逻辑）。
+     */
+    batchSize?: number;
     cache?: StageCacheMetadata;
   };
   items: SummaryStageItem[];

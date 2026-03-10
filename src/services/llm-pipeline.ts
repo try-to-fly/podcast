@@ -1,5 +1,7 @@
 import { createHash } from "crypto";
 import { LLMClient } from "../processors/llm/client.js";
+import PQueue from "p-queue";
+import pRetry from "p-retry";
 import {
   GROUPING_SYSTEM_PROMPT,
   buildGroupingPrompt,
@@ -55,6 +57,14 @@ export interface LLMPipelineProcessOptions {
   stagePaths?: PipelineStagePaths;
   useCache?: boolean;
   forceStages?: PipelineStageName[];
+  /**
+   * LLM 请求并发数（仅摘要阶段有效，默认 3）。
+   */
+  concurrency?: number;
+  /**
+   * LLM 请求总尝试次数（包含首次尝试，默认 3）。
+   */
+  retries?: number;
 }
 
 export interface LLMPipelineArtifacts {
@@ -86,26 +96,33 @@ export class LLMPipeline {
 
     const useCache = options.useCache ?? true;
     const forceStages = this.expandForcedStages(options.forceStages || []);
+    const concurrency = options.concurrency ?? 3;
+    const retries = options.retries ?? 3;
 
     const summary = await this.runSummaryStage(input, {
       path: options.stagePaths?.summary,
       useCache,
       force: forceStages.has("summary"),
+      concurrency,
+      retries,
     });
     const grouped = await this.runGroupingStage(input, summary, {
       path: options.stagePaths?.grouped,
       useCache,
       force: forceStages.has("grouped"),
+      retries,
     });
     const structure = await this.runStructureStage(input, summary, grouped, {
       path: options.stagePaths?.structure,
       useCache,
       force: forceStages.has("structure"),
+      retries,
     });
     const script = await this.runScriptStage(input, summary, grouped, structure, {
       path: options.stagePaths?.script,
       useCache,
       force: forceStages.has("script"),
+      retries,
     });
 
     return {
@@ -118,7 +135,13 @@ export class LLMPipeline {
 
   private async runSummaryStage(
     input: PreprocessedReleaseData,
-    options: { path?: string; useCache: boolean; force: boolean },
+    options: {
+      path?: string;
+      useCache: boolean;
+      force: boolean;
+      concurrency: number;
+      retries: number;
+    },
   ): Promise<SummaryStageResult> {
     logger.startSpinner("阶段 2.1/4：LLM 正在理解内容并生成摘要...");
 
@@ -126,7 +149,11 @@ export class LLMPipeline {
       const batchSize = 12;
       const batches = this.chunk(input.items, batchSize);
       const prompts = batches.map((batch) =>
-        buildSummaryPrompt(input.metadata.repository, input.metadata.version, batch),
+        buildSummaryPrompt(
+          input.metadata.repository,
+          input.metadata.version,
+          batch,
+        ),
       );
       const cacheKey = this.createCacheKey("summary", {
         prompts,
@@ -148,40 +175,175 @@ export class LLMPipeline {
         options.useCache,
         options.force,
       );
-      if (cached) {
+
+      const expectedTotal = input.items.length;
+      const itemsById = new Map<string, SummaryStageItem>();
+      if (cached?.items?.length) {
+        for (const item of cached.items) {
+          if (item?.id) {
+            itemsById.set(item.id, item);
+          }
+        }
+      }
+
+      if (cached && itemsById.size >= expectedTotal) {
         logger.succeedSpinner(`摘要阶段命中缓存，共 ${cached.items.length} 条`);
         return cached;
       }
 
-      const items: SummaryStageItem[] = [];
-
-      for (const [index, batch] of batches.entries()) {
-        logger.updateSpinner(
-          `阶段 2.1/4：LLM 正在理解内容并生成摘要... (${index + 1}/${batches.length})`,
+      if (cached && itemsById.size > 0) {
+        logger.info(
+          `摘要阶段检测到未完成缓存，已完成 ${itemsById.size}/${expectedTotal}，继续生成缺失部分...`,
         );
-        const response = await this.llmClient.generateJSON<{ items: SummaryStageItem[] }>(
-          prompts[index],
-          {
-            systemPrompt: SUMMARY_SYSTEM_PROMPT,
-            model: this.model,
-            temperature: 0.2,
-            maxTokens: 3000,
-          },
-        );
-
-        items.push(...this.normalizeSummaryItems(batch, response.items || []));
       }
 
-      const result = this.attachCacheToStage("summary", {
-        metadata: {
-          repository: input.metadata.repository,
-          version: input.metadata.version,
-          generatedAt: new Date().toISOString(),
-          totalItems: items.length,
-          batches: batches.length,
+      const missing = input.items.filter((item) => !itemsById.has(item.id));
+      if (missing.length === 0) {
+        const items = input.items
+          .map((item) => itemsById.get(item.id))
+          .filter(Boolean) as SummaryStageItem[];
+        const completedBatches = this.countCompletedBatches(
+          input.items,
+          itemsById,
+          batchSize,
+        );
+        const result = this.attachCacheToStage(
+          "summary",
+          {
+            metadata: {
+              repository: input.metadata.repository,
+              version: input.metadata.version,
+              generatedAt: cached?.metadata?.generatedAt || new Date().toISOString(),
+              totalItems: items.length,
+              batches: batches.length,
+              expectedTotalItems: expectedTotal,
+              completedItems: items.length,
+              completedBatches,
+              batchSize,
+            },
+            items,
+          },
+          cacheKey,
+        );
+        await this.persistStageResult("summary", options.path, result);
+        logger.succeedSpinner(`摘要阶段完成，共 ${items.length} 条`);
+        return result;
+      }
+
+      const concurrency = Math.max(1, options.concurrency);
+      const queue = new PQueue({ concurrency });
+      const attempts = Math.max(1, options.retries);
+
+      let writeChain = Promise.resolve();
+      const startAt = new Date().toISOString();
+
+      const persistProgress = async (): Promise<void> => {
+        const completedBatches = this.countCompletedBatches(
+          input.items,
+          itemsById,
+          batchSize,
+        );
+        const items = input.items
+          .map((item) => itemsById.get(item.id))
+          .filter(Boolean) as SummaryStageItem[];
+        const result = this.attachCacheToStage(
+          "summary",
+          {
+            metadata: {
+              repository: input.metadata.repository,
+              version: input.metadata.version,
+              generatedAt: cached?.metadata?.generatedAt || startAt,
+              totalItems: items.length,
+              batches: batches.length,
+              expectedTotalItems: expectedTotal,
+              completedItems: items.length,
+              completedBatches,
+              batchSize,
+            },
+            items,
+          },
+          cacheKey,
+        );
+        await this.persistStageResult("summary", options.path, result);
+      };
+
+      const missingBatches = this.chunk(missing, batchSize);
+      await persistProgress();
+
+      let completedMissingBatches = 0;
+
+      const tasks = missingBatches.map((batch) =>
+        queue.add(async () => {
+          const prompt = buildSummaryPrompt(
+            input.metadata.repository,
+            input.metadata.version,
+            batch,
+          );
+
+          const response = await pRetry(
+            () =>
+              this.llmClient.generateJSON<{ items: SummaryStageItem[] }>(prompt, {
+                systemPrompt: SUMMARY_SYSTEM_PROMPT,
+                model: this.model,
+                temperature: 0.2,
+                maxTokens: 3000,
+              }),
+            {
+              retries: attempts - 1,
+              shouldRetry: (error) => this.isRetriableLLMError(error),
+            },
+          );
+
+          const normalized = this.normalizeSummaryItems(batch, response.items || []);
+          for (const item of normalized) {
+            itemsById.set(item.id, item);
+          }
+
+          completedMissingBatches += 1;
+          writeChain = writeChain.then(async () => {
+            logger.updateSpinner(
+              `阶段 2.1/4：正在生成摘要... 已完成 ${itemsById.size}/${expectedTotal}（缺失批次 ${completedMissingBatches}/${missingBatches.length}，并发 ${concurrency}）`,
+            );
+            await persistProgress();
+          });
+        }),
+      );
+
+      const settled = await Promise.allSettled(tasks);
+      await writeChain;
+
+      const failures = settled.filter((result) => result.status === "rejected");
+      if (failures.length > 0) {
+        const reason = (failures[0] as PromiseRejectedResult).reason;
+        throw reason;
+      }
+
+      const items = input.items
+        .map((item) => itemsById.get(item.id))
+        .filter(Boolean) as SummaryStageItem[];
+      const completedBatches = this.countCompletedBatches(
+        input.items,
+        itemsById,
+        batchSize,
+      );
+      const result = this.attachCacheToStage(
+        "summary",
+        {
+          metadata: {
+            repository: input.metadata.repository,
+            version: input.metadata.version,
+            generatedAt: cached?.metadata?.generatedAt || startAt,
+            totalItems: items.length,
+            batches: batches.length,
+            expectedTotalItems: expectedTotal,
+            completedItems: items.length,
+            completedBatches,
+            batchSize,
+          },
+          items,
         },
-        items,
-      }, cacheKey);
+        cacheKey,
+      );
 
       await this.persistStageResult("summary", options.path, result);
       logger.succeedSpinner(`摘要阶段完成，共 ${items.length} 条`);
@@ -195,7 +357,7 @@ export class LLMPipeline {
   private async runGroupingStage(
     input: PreprocessedReleaseData,
     summary: SummaryStageResult,
-    options: { path?: string; useCache: boolean; force: boolean },
+    options: { path?: string; useCache: boolean; force: boolean; retries: number },
   ): Promise<GroupedStageResult> {
     logger.startSpinner("阶段 2.2/4：LLM 正在做主题分组...");
 
@@ -230,12 +392,17 @@ export class LLMPipeline {
         return cached;
       }
 
-      const response = await this.llmClient.generateJSON<{ groups: TopicGroup[] }>(prompt, {
-        systemPrompt: GROUPING_SYSTEM_PROMPT,
-        model: this.model,
-        temperature: 0.25,
-        maxTokens: 2500,
-      });
+      const attempts = Math.max(1, options.retries);
+      const response = await pRetry(
+        () =>
+          this.llmClient.generateJSON<{ groups: TopicGroup[] }>(prompt, {
+            systemPrompt: GROUPING_SYSTEM_PROMPT,
+            model: this.model,
+            temperature: 0.25,
+            maxTokens: 2500,
+          }),
+        { retries: attempts - 1, shouldRetry: (error) => this.isRetriableLLMError(error) },
+      );
 
       const groups = this.normalizeGroups(summary, response.groups || []);
       const result = this.attachCacheToStage("grouped", {
@@ -261,7 +428,7 @@ export class LLMPipeline {
     input: PreprocessedReleaseData,
     summary: SummaryStageResult,
     grouped: GroupedStageResult,
-    options: { path?: string; useCache: boolean; force: boolean },
+    options: { path?: string; useCache: boolean; force: boolean; retries: number },
   ): Promise<NarrativeStructureStageResult> {
     logger.startSpinner("阶段 2.3/4：LLM 正在设计叙事结构...");
 
@@ -297,12 +464,17 @@ export class LLMPipeline {
         return cached;
       }
 
-      const response = await this.llmClient.generateJSON<NarrativeStructureStageResult>(prompt, {
-        systemPrompt: STRUCTURE_SYSTEM_PROMPT,
-        model: this.model,
-        temperature: 0.35,
-        maxTokens: 2500,
-      });
+      const attempts = Math.max(1, options.retries);
+      const response = await pRetry(
+        () =>
+          this.llmClient.generateJSON<NarrativeStructureStageResult>(prompt, {
+            systemPrompt: STRUCTURE_SYSTEM_PROMPT,
+            model: this.model,
+            temperature: 0.35,
+            maxTokens: 2500,
+          }),
+        { retries: attempts - 1, shouldRetry: (error) => this.isRetriableLLMError(error) },
+      );
 
       const result = this.attachCacheToStage(
         "structure",
@@ -323,7 +495,7 @@ export class LLMPipeline {
     summary: SummaryStageResult,
     grouped: GroupedStageResult,
     structure: NarrativeStructureStageResult,
-    options: { path?: string; useCache: boolean; force: boolean },
+    options: { path?: string; useCache: boolean; force: boolean; retries: number },
   ): Promise<PodcastScript> {
     logger.startSpinner("阶段 2.4/4：LLM 正在生成最终播客脚本...");
 
@@ -356,12 +528,17 @@ export class LLMPipeline {
         return cached;
       }
 
-      const script = await this.llmClient.generateJSON<PodcastScript>(prompt, {
-        systemPrompt: SCRIPT_SYSTEM_PROMPT,
-        model: this.model,
-        temperature: 0.55,
-        maxTokens: 4000,
-      });
+      const attempts = Math.max(1, options.retries);
+      const script = await pRetry(
+        () =>
+          this.llmClient.generateJSON<PodcastScript>(prompt, {
+            systemPrompt: SCRIPT_SYSTEM_PROMPT,
+            model: this.model,
+            temperature: 0.55,
+            maxTokens: 4000,
+          }),
+        { retries: attempts - 1, shouldRetry: (error) => this.isRetriableLLMError(error) },
+      );
 
       this.validateScript(script);
       const result = this.attachCacheToStage("script", script, cacheKey);
@@ -438,6 +615,65 @@ export class LLMPipeline {
     return createHash("sha256")
       .update(JSON.stringify({ stage, payload }))
       .digest("hex");
+  }
+
+  private countCompletedBatches(
+    items: PreprocessedReleaseItem[],
+    itemsById: Map<string, SummaryStageItem>,
+    batchSize: number,
+  ): number {
+    if (items.length === 0) {
+      return 0;
+    }
+
+    let completed = 0;
+    for (let start = 0; start < items.length; start += batchSize) {
+      const end = Math.min(items.length, start + batchSize);
+      let allPresent = true;
+      for (let index = start; index < end; index++) {
+        if (!itemsById.has(items[index].id)) {
+          allPresent = false;
+          break;
+        }
+      }
+      if (allPresent) {
+        completed += 1;
+      }
+    }
+    return completed;
+  }
+
+  private isRetriableLLMError(error: unknown): boolean {
+    const anyError = error as any;
+    const status = anyError?.status ?? anyError?.response?.status;
+    if (typeof status === "number") {
+      return [429, 500, 502, 503, 504].includes(status);
+    }
+
+    const code = anyError?.code;
+    if (typeof code === "string") {
+      return [
+        "ETIMEDOUT",
+        "ECONNRESET",
+        "ECONNREFUSED",
+        "EAI_AGAIN",
+        "ENOTFOUND",
+        "UND_ERR_CONNECT_TIMEOUT",
+      ].includes(code);
+    }
+
+    const message = typeof anyError?.message === "string" ? anyError.message : "";
+    if (message.includes("Internal Server Error")) {
+      return true;
+    }
+    if (message.includes("LLM 未返回有效的 JSON")) {
+      return true;
+    }
+    if (message.includes("Unexpected token")) {
+      return true;
+    }
+
+    return false;
   }
 
   private expandForcedStages(stages: PipelineStageName[]): Set<PipelineStageName> {

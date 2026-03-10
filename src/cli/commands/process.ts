@@ -54,6 +54,8 @@ export function createProcessCommand(): Command {
     .option('--script-output <path>', '最终脚本输出文件路径')
     .option('--no-cache', '禁用阶段缓存')
     .option('--force <stages>', '强制重跑指定阶段，支持 summary,grouped,structure,script')
+    .option('--concurrency <n>', 'LLM 并发数（默认 3，仅摘要阶段生效）', parsePositiveInt, 3)
+    .option('--retries <n>', 'LLM 总尝试次数（默认 3）', parsePositiveInt, 3)
     .action(async (
       repo: string,
       version: string,
@@ -63,6 +65,8 @@ export function createProcessCommand(): Command {
         scriptOutput?: string;
         cache: boolean;
         force?: string;
+        concurrency: number;
+        retries: number;
       },
     ) => {
       try {
@@ -86,6 +90,8 @@ export function createProcessCommand(): Command {
         const artifacts = await pipeline.process(preprocessed, {
           useCache: options.cache,
           forceStages: parseForceStages(options.force),
+          concurrency: options.concurrency,
+          retries: options.retries,
           stagePaths: {
             summary: summaryPath,
             grouped: groupedPath,
@@ -137,4 +143,12 @@ function parseForceStages(value?: string): PipelineStageName[] {
   }
 
   return stages;
+}
+
+function parsePositiveInt(value: string): number {
+  const n = Number.parseInt(value, 10);
+  if (!Number.isFinite(n) || n <= 0) {
+    throw new Error('必须是正整数');
+  }
+  return n;
 }

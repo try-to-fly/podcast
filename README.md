@@ -69,6 +69,9 @@ pnpm dev process generate-script openclaw/openclaw v2026.3.8 --force structure
 # 如需完全跳过缓存
 pnpm dev process generate-script openclaw/openclaw v2026.3.8 --no-cache
 
+# 可调 LLM 并发与重试（默认并发 3，总尝试 3 次；并发仅摘要阶段生效）
+pnpm dev process generate-script openclaw/openclaw v2026.3.8 --concurrency 3 --retries 3
+
 # 阶段3: 合成音频
 pnpm dev synthesize data/scripts/openclaw-v2026.3.8-script.json
 
