@@ -1,0 +1,38 @@
+{
+  "name": "podcast-generator",
+  "version": "0.1.0",
+  "description": "自动化播客生成系统，将技术内容转换为自然的播客音频",
+  "type": "module",
+  "bin": {
+    "podcast": "./dist/cli/index.js"
+  },
+  "scripts": {
+    "dev": "tsx src/cli/index.ts",
+    "build": "tsc",
+    "test": "vitest"
+  },
+  "keywords": [
+    "podcast",
+    "tts",
+    "github",
+    "release-notes"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "commander": "^12.0.0",
+    "configstore": "^7.0.0",
+    "openai": "^4.0.0",
+    "axios": "^1.6.0",
+    "js-yaml": "^4.1.0",
+    "chalk": "^5.3.0",
+    "ora": "^8.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.0",
+    "@types/node": "^20.0.0",
+    "@types/js-yaml": "^4.0.9",
+    "tsx": "^4.7.0",
+    "vitest": "^1.2.0"
+  }
+}

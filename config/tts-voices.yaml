@@ -1,0 +1,32 @@
+# TTS 语音配置
+
+# OpenAI TTS 可用语音
+openai:
+  voices:
+    - alloy      # 中性、平衡
+    - echo       # 男性、清晰
+    - fable      # 英式、戏剧化
+    - onyx       # 男性、深沉
+    - nova       # 女性、活泼
+    - shimmer    # 女性、温暖
+
+  # 推荐配置
+  recommended:
+    host: alloy
+    guest: echo
+    speed: 1.0
+
+# Google Cloud TTS（备选）
+google:
+  voices:
+    - en-US-Neural2-A
+    - en-US-Neural2-C
+    - en-US-Neural2-D
+    - en-US-Neural2-F
+
+# Azure Cognitive Services（备选）
+azure:
+  voices:
+    - en-US-AriaNeural
+    - en-US-GuyNeural
+    - en-US-JennyNeural

@@ -1,0 +1,37 @@
+# LLM Prompt 配置
+
+# 脚本生成 Prompt
+script_generation:
+  system: |
+    你是一位专业的播客编剧。请以 JSON 格式输出结果。
+
+  user_template: |
+    你是一位播客编剧，需要将技术 Release Note 转换为自然的对话脚本。
+
+    输入数据：
+    - Release Note 分类（Changes、Breaking、Fixes）
+    - 每个条目的 PR/Issue 详情
+
+    任务：
+    1. 过滤：移除依赖更新、CI/CD 配置、文档修正、测试调整
+    2. 聚类：按功能域分组，合并相关条目
+    3. 生成脚本：开场 + 主体（问答式） + 结尾
+
+    语言风格：
+    - 自然的口语化表达
+    - 主持人：好奇、引导性的提问
+    - 嘉宾：专业但易懂的解释
+
+    输出格式：严格按照 PodcastScript 接口的 JSON
+
+# 内容过滤 Prompt
+content_filter:
+  keywords:
+    - "chore(deps)"
+    - "bump"
+    - ".github/workflows"
+    - "ci:"
+    - "docs:"
+    - "typo"
+    - "test:"
+    - "build:"

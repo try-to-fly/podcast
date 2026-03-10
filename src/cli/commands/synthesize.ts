@@ -1,0 +1,94 @@
+// 阶段3: TTS 转换命令
+
+import { Command } from 'commander';
+import { basename, join } from 'path';
+import { promises as fs } from 'fs';
+import { readJSON } from '../../utils/file-io.js';
+import { PodcastScript } from '../../types/podcast-script.js';
+import { TTSClient } from '../../synthesizers/tts-client.js';
+import { AudioComposer, AudioSegment } from '../../synthesizers/audio-composer.js';
+import { appConfig } from '../config.js';
+import { logger } from '../../utils/logger.js';
+
+export function createSynthesizeCommand(): Command {
+  const cmd = new Command('synthesize');
+  cmd.description('合成音频（阶段3）');
+
+  cmd
+    .argument('<script-file>', '播客脚本文件路径')
+    .action(async (scriptFile: string) => {
+      try {
+        logger.info(`开始合成音频: ${scriptFile}`);
+
+        // 读取脚本
+        const script = await readJSON<PodcastScript>(scriptFile);
+        logger.success('播客脚本加载成功');
+
+        // 检查 FFmpeg
+        const composer = new AudioComposer();
+        const hasFFmpeg = await composer.isFFmpegInstalled();
+        if (!hasFFmpeg) {
+          throw new Error('FFmpeg 未安装，请先安装: https://ffmpeg.org/');
+        }
+
+        // 获取配置
+        const apiKey = appConfig.getTTSApiKey();
+        const audioConfig = appConfig.getAudioConfig();
+
+        // 创建临时目录
+        const tempDir = join(process.cwd(), 'data', 'temp', `${Date.now()}`);
+        await fs.mkdir(tempDir, { recursive: true });
+
+        // 初始化 TTS 客户端
+        const ttsClient = new TTSClient(apiKey);
+
+        // 合成音频片段
+        logger.startSpinner(`正在合成 ${script.segments.length} 个音频片段...`);
+        const audioSegments: AudioSegment[] = [];
+
+        for (let i = 0; i < script.segments.length; i++) {
+          const segment = script.segments[i];
+          const voice = segment.speaker === 'host'
+            ? audioConfig.tts.voices.host
+            : audioConfig.tts.voices.guest;
+
+          const audioPath = join(tempDir, `segment-${i}.mp3`);
+
+          logger.updateSpinner(`正在合成片段 ${i + 1}/${script.segments.length}...`);
+          await ttsClient.synthesize(segment.text, audioPath, {
+            voice,
+            speed: audioConfig.tts.speed,
+            model: 'tts-1'
+          });
+
+          audioSegments.push({
+            audioPath,
+            pauseBefore: segment.timing.pauseBefore,
+            pauseAfter: segment.timing.pauseAfter
+          });
+        }
+
+        logger.succeedSpinner('音频片段合成完成');
+
+        // 合并音频
+        logger.startSpinner('正在合并音频...');
+        const inputBasename = basename(scriptFile, '-script.json');
+        const outputPath = join(process.cwd(), 'data', 'audio', `${inputBasename}.mp3`);
+
+        await composer.concatenate(audioSegments, outputPath, tempDir);
+        logger.succeedSpinner('音频合并完成');
+
+        // 清理临时文件
+        logger.startSpinner('正在清理临时文件...');
+        await composer.cleanup(tempDir);
+        logger.succeedSpinner('临时文件清理完成');
+
+        logger.success(`播客音频已保存到: ${outputPath}`);
+      } catch (error: any) {
+        logger.error(`合成失败: ${error.message}`);
+        process.exit(1);
+      }
+    });
+
+  return cmd;
+}

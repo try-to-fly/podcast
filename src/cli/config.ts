@@ -1,0 +1,92 @@
+// 配置管理
+
+import Configstore from 'configstore';
+import { DEFAULT_AUDIO_CONFIG, AudioConfig } from '../types/audio-config.js';
+
+const config = new Configstore('podcast-generator', {
+  llm: {
+    provider: 'openai',
+    apiKey: '',
+    model: 'gpt-4-turbo-preview'
+  },
+  tts: {
+    provider: 'openai',
+    apiKey: '',
+    model: 'tts-1'
+  },
+  audio: DEFAULT_AUDIO_CONFIG
+});
+
+export class Config {
+  /**
+   * 获取配置值
+   */
+  get(key: string): any {
+    return config.get(key);
+  }
+
+  /**
+   * 设置配置值
+   */
+  set(key: string, value: any): void {
+    config.set(key, value);
+  }
+
+  /**
+   * 获取所有配置
+   */
+  getAll(): any {
+    return config.all;
+  }
+
+  /**
+   * 检查配置是否完整
+   */
+  validate(): { valid: boolean; missing: string[] } {
+    const missing: string[] = [];
+
+    if (!this.get('llm.apiKey')) {
+      missing.push('llm.apiKey');
+    }
+
+    if (!this.get('tts.apiKey')) {
+      missing.push('tts.apiKey');
+    }
+
+    return {
+      valid: missing.length === 0,
+      missing
+    };
+  }
+
+  /**
+   * 获取 LLM API Key
+   */
+  getLLMApiKey(): string {
+    const key = this.get('llm.apiKey');
+    if (!key) {
+      throw new Error('LLM API Key 未配置，请运行: podcast config set llm.apiKey <key>');
+    }
+    return key;
+  }
+
+  /**
+   * 获取 TTS API Key
+   */
+  getTTSApiKey(): string {
+    const key = this.get('tts.apiKey');
+    if (!key) {
+      throw new Error('TTS API Key 未配置，请运行: podcast config set tts.apiKey <key>');
+    }
+    return key;
+  }
+
+  /**
+   * 获取音频配置
+   */
+  getAudioConfig(): AudioConfig {
+    return this.get('audio') || DEFAULT_AUDIO_CONFIG;
+  }
+}
+
+export const appConfig = new Config();
