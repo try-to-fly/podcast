@@ -10,9 +10,9 @@ import { logger } from '../utils/logger.js';
 export class ReleaseProcessor extends BaseProcessor<RawReleaseData, PodcastScript> {
   private llmClient: LLMClient;
 
-  constructor(apiKey: string) {
+  constructor(apiKey: string, baseUrl?: string) {
     super();
-    this.llmClient = new LLMClient(apiKey);
+    this.llmClient = new LLMClient(apiKey, baseUrl);
   }
 
   async process(input: RawReleaseData): Promise<PodcastScript> {

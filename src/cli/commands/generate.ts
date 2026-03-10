@@ -41,7 +41,7 @@ export function createGenerateCommand(): Command {
 
         // ========== 阶段2: 内容加工 ==========
         logger.info('\n[阶段2/3] 内容加工');
-        const processor = new ReleaseProcessor(appConfig.getLLMApiKey());
+        const processor = new ReleaseProcessor(appConfig.getLLMApiKey(), appConfig.getLLMBaseUrl());
         const script = await processor.process(rawData);
 
         const scriptPath = join(process.cwd(), 'data', 'scripts', `${repoName}-${version}-script.json`);

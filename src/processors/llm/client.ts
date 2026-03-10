@@ -5,8 +5,11 @@ import OpenAI from 'openai';
 export class LLMClient {
   private client: OpenAI;
 
-  constructor(apiKey: string) {
-    this.client = new OpenAI({ apiKey });
+  constructor(apiKey: string, baseUrl?: string) {
+    this.client = new OpenAI({
+      apiKey,
+      ...(baseUrl && { baseURL: baseUrl })
+    });
   }
 
   async chat(messages: { role: string; content: string }[], options?: {

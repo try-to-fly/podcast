@@ -24,9 +24,10 @@ export function createProcessCommand(): Command {
 
         // 获取 LLM API Key
         const apiKey = appConfig.getLLMApiKey();
+        const baseUrl = appConfig.getLLMBaseUrl();
 
         // 处理数据
-        const processor = new ReleaseProcessor(apiKey);
+        const processor = new ReleaseProcessor(apiKey, baseUrl);
         const script = await processor.process(rawData);
 
         // 生成输出文件名
