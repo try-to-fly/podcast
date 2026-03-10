@@ -115,17 +115,37 @@ export class GitHubReleaseFetcher extends BaseFetcher<RawReleaseData> {
 
   /**
    * 提取所有 PR/Issue 编号
+   * 通过解析 Markdown 链接来准确判断类型
    */
   private extractNumbers(body: string): { pr: number[], issue: number[] } {
     const prNumbers = new Set<number>();
     const issueNumbers = new Set<number>();
 
-    // 匹配 #123 格式
-    const matches = body.matchAll(/#(\d+)/g);
+    // 匹配 Markdown 链接格式: [#123](url)
+    // PR 链接: https://github.com/owner/repo/pull/123
+    // Issue 链接: https://github.com/owner/repo/issues/123
+    const linkPattern = /\[#(\d+)\]\(https:\/\/github\.com\/[^\/]+\/[^\/]+\/(pull|issues)\/\d+\)/g;
+    const matches = body.matchAll(linkPattern);
+
     for (const match of matches) {
       const num = parseInt(match[1]);
-      // 简单启发式：假设所有都是 PR（后续可以通过 API 判断）
-      prNumbers.add(num);
+      const type = match[2]; // 'pull' 或 'issues'
+
+      if (type === 'pull') {
+        prNumbers.add(num);
+      } else if (type === 'issues') {
+        issueNumbers.add(num);
+      }
+    }
+
+    // 如果没有找到链接，回退到简单的 #123 匹配
+    // 这种情况下默认当作 PR 处理
+    if (prNumbers.size === 0 && issueNumbers.size === 0) {
+      const simpleMatches = body.matchAll(/#(\d+)/g);
+      for (const match of simpleMatches) {
+        const num = parseInt(match[1]);
+        prNumbers.add(num);
+      }
     }
 
     return {

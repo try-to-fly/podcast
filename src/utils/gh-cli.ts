@@ -2,6 +2,7 @@
 
 import { exec } from 'child_process';
 import { promisify } from 'util';
+import { logger } from './logger.js';
 
 const execAsync = promisify(exec);
 
@@ -56,11 +57,6 @@ export class GitHubCLI {
     const { stdout } = await execAsync(cmd);
     const data = JSON.parse(stdout);
 
-    // 跳过已关闭且无关联 PR 的 Issue
-    if (data.state === 'CLOSED') {
-      return null;
-    }
-
     return {
       type: 'issue',
       number: data.number,
@@ -68,6 +64,7 @@ export class GitHubCLI {
       body: data.body?.substring(0, 2000) || '',
       author: data.author?.login || 'unknown',
       labels: data.labels?.map((l: any) => l.name) || [],
+      state: data.state,
       comments: data.comments?.slice(0, 5).map((c: any) => ({
         author: c.author?.login || 'unknown',
         body: c.body?.substring(0, 500) || '',
@@ -87,8 +84,8 @@ export class GitHubCLI {
       try {
         const pr = await this.getPR(repo, num);
         details[`pr-${num}`] = pr;
-      } catch (error) {
-        console.error(`Failed to fetch PR #${num}:`, error);
+      } catch (error: any) {
+        logger.warn(`获取 PR #${num} 失败: ${error.message}`);
       }
     }
 
@@ -96,11 +93,9 @@ export class GitHubCLI {
     for (const num of numbers.issue) {
       try {
         const issue = await this.getIssue(repo, num);
-        if (issue) {
-          details[`issue-${num}`] = issue;
-        }
-      } catch (error) {
-        console.error(`Failed to fetch Issue #${num}:`, error);
+        details[`issue-${num}`] = issue;
+      } catch (error: any) {
+        logger.warn(`获取 Issue #${num} 失败: ${error.message}`);
       }
     }
 
