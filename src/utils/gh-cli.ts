@@ -3,6 +3,7 @@
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { logger } from './logger.js';
+import { cache } from './cache.js';
 
 const execAsync = promisify(exec);
 
@@ -32,10 +33,18 @@ export class GitHubCLI {
    * 获取 PR 详情
    */
   async getPR(repo: string, number: number): Promise<any> {
+    // 尝试从缓存获取
+    const cacheKey = `${repo}:pr:${number}`;
+    const cached = cache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    // 从 API 获取
     const cmd = `gh pr view ${number} --repo ${repo} --json number,title,body,author,labels,commits,additions,deletions,files`;
     const { stdout } = await execAsync(cmd);
     const data = JSON.parse(stdout);
-    return {
+    const result = {
       type: 'pr',
       number: data.number,
       title: data.title,
@@ -47,17 +56,29 @@ export class GitHubCLI {
       additions: data.additions || 0,
       deletions: data.deletions || 0
     };
+
+    // 保存到缓存
+    cache.set(cacheKey, result);
+    return result;
   }
 
   /**
    * 获取 Issue 详情
    */
   async getIssue(repo: string, number: number): Promise<any> {
+    // 尝试从缓存获取
+    const cacheKey = `${repo}:issue:${number}`;
+    const cached = cache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    // 从 API 获取
     const cmd = `gh issue view ${number} --repo ${repo} --json number,title,body,author,labels,comments,state`;
     const { stdout } = await execAsync(cmd);
     const data = JSON.parse(stdout);
 
-    return {
+    const result = {
       type: 'issue',
       number: data.number,
       title: data.title,
@@ -71,6 +92,10 @@ export class GitHubCLI {
         createdAt: c.createdAt
       })) || []
     };
+
+    // 保存到缓存
+    cache.set(cacheKey, result);
+    return result;
   }
 
   /**
