@@ -24,16 +24,17 @@ export function getReleaseFilePaths(
 ): ReleaseFilePaths {
   const repoSlug = getRepoSlug(repo);
   const prefix = `${repoSlug}-${version}`;
+  const releaseDir = join(baseDir, "data", prefix);
 
   return {
     repoSlug,
     prefix,
-    raw: join(baseDir, "data", "raw", `${prefix}.json`),
-    preprocessed: join(baseDir, "data", "preprocessed", `${prefix}.json`),
-    summary: join(baseDir, "data", "processed", `${prefix}-summary.json`),
-    grouped: join(baseDir, "data", "processed", `${prefix}-grouped.json`),
-    structure: join(baseDir, "data", "processed", `${prefix}-structure.json`),
-    script: join(baseDir, "data", "scripts", `${prefix}-script.json`),
-    audio: join(baseDir, "data", "audio", `${prefix}.mp3`),
+    raw: join(releaseDir, "raw.json"),
+    preprocessed: join(releaseDir, "preprocessed.json"),
+    summary: join(releaseDir, "summary.json"),
+    grouped: join(releaseDir, "grouped.json"),
+    structure: join(releaseDir, "structure.json"),
+    script: join(releaseDir, "script.json"),
+    audio: join(releaseDir, "audio.mp3"),
   };
 }

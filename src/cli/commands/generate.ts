@@ -79,7 +79,7 @@ export function createGenerateCommand(): Command {
           throw new Error('FFmpeg 未安装，请先安装: https://ffmpeg.org/');
         }
 
-        const tempDir = join(process.cwd(), 'data', 'temp', `${Date.now()}`);
+        const tempDir = join(process.cwd(), 'data', paths.prefix, 'temp', `${Date.now()}`);
         await fs.mkdir(tempDir, { recursive: true });
 
         const audioConfig = appConfig.getAudioConfig();

@@ -15,14 +15,34 @@
 
 ```
 输入源
-  → [阶段1: 数据采集] → data/raw
-  → [阶段1.5: 数据预处理] → data/preprocessed
+  → [阶段1: 数据采集] → data/{prefix}/raw.json
+  → [阶段1.5: 数据预处理] → data/{prefix}/preprocessed.json
   → [阶段2: 多阶段 LLM 加工]
-      → 摘要 data/processed/*-summary.json
-      → 分组 data/processed/*-grouped.json
-      → 结构 data/processed/*-structure.json
-      → 脚本 data/scripts/*-script.json
-  → [阶段3: TTS 转换] → data/audio
+      → 摘要 data/{prefix}/summary.json
+      → 分组 data/{prefix}/grouped.json
+      → 结构 data/{prefix}/structure.json
+      → 脚本 data/{prefix}/script.json
+  → [阶段3: TTS 转换] → data/{prefix}/audio.mp3
+```
+
+## 数据目录结构
+
+数据按期号组织，每一期有独立的目录：
+
+```
+data/
+├── openclaw-v2026.3.8/          # 期号目录（{repo}-{version}）
+│   ├── raw.json                 # 原始数据
+│   ├── preprocessed.json        # 预处理结果
+│   ├── summary.json             # 摘要
+│   ├── grouped.json             # 分组
+│   ├── structure.json           # 结构
+│   ├── script.json              # 脚本
+│   ├── audio.mp3                # 最终音频
+│   └── temp/                    # 临时文件（自动清理）
+└── cache/                       # 全局缓存（跨期共享）
+    └── tts/                     # TTS 音频片段缓存
+        └── {hash}.mp3
 ```
 
 ## 安装

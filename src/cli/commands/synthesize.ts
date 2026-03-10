@@ -41,8 +41,12 @@ export function createSynthesizeCommand(): Command {
         const ttsProxy = appConfig.getTTSProxy();
         const ttsTimeout = appConfig.getTTSTimeout();
 
-        // 创建临时目录
-        const tempDir = join(process.cwd(), 'data', 'temp', `${Date.now()}`);
+        // 从脚本文件路径提取 prefix（期号目录名）
+        const scriptDir = scriptFile.split('/').slice(0, -1).join('/');
+        const prefix = basename(scriptDir);
+
+        // 创建临时目录（在期号目录下）
+        const tempDir = join(process.cwd(), 'data', prefix, 'temp', `${Date.now()}`);
         await fs.mkdir(tempDir, { recursive: true });
 
         // 初始化 TTS 客户端
@@ -91,8 +95,7 @@ export function createSynthesizeCommand(): Command {
 
         // 合并音频
         logger.startSpinner('正在合并音频...');
-        const inputBasename = basename(scriptFile, '-script.json');
-        const outputPath = join(process.cwd(), 'data', 'audio', `${inputBasename}.mp3`);
+        const outputPath = join(process.cwd(), 'data', prefix, 'audio.mp3');
 
         await composer.concatenate(audioSegments, outputPath, tempDir);
         logger.succeedSpinner('音频合并完成');
