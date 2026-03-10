@@ -14,6 +14,7 @@ import { writeJSON } from '../../utils/file-io.js';
 import { logger } from '../../utils/logger.js';
 import { getReleaseFilePaths } from '../../utils/release-paths.js';
 import { getSegmentsForSynthesis } from '../../utils/script-synthesis.js';
+import { synthesizeWithDiskCache } from '../../utils/tts-disk-cache.js';
 
 export function createGenerateCommand(): Command {
   const cmd = new Command('generate');
@@ -24,10 +25,12 @@ export function createGenerateCommand(): Command {
     .description('从 GitHub Release 一键生成播客')
     .option('--no-cache', '禁用 LLM 阶段缓存')
     .option('--force <stages>', '强制重跑指定阶段，支持 summary,grouped,structure,script')
+    .option('--no-tts-cache', '禁用 TTS 片段缓存（不支持断点续跑）')
+    .option('--force-tts', '忽略缓存并强制重新合成（覆盖缓存）')
     .action(async (
       repo: string,
       version: string,
-      options: { cache: boolean; force?: string },
+      options: { cache: boolean; force?: string; ttsCache: boolean; forceTts?: boolean },
     ) => {
       try {
         logger.info(`开始生成播客: ${repo} ${version}`);
@@ -83,6 +86,7 @@ export function createGenerateCommand(): Command {
         const ttsProxy = appConfig.getTTSProxy();
         const ttsTimeout = appConfig.getTTSTimeout();
         const ttsClient = new TTSClient();
+        const ttsCacheDir = join(process.cwd(), 'data', 'cache', 'tts');
 
         const segments = getSegmentsForSynthesis(artifacts.script);
         logger.startSpinner(`正在合成 ${segments.length} 个音频片段...`);
@@ -96,16 +100,26 @@ export function createGenerateCommand(): Command {
           const audioPath = join(tempDir, `segment-${i}.mp3`);
 
           logger.updateSpinner(`正在合成片段 ${i + 1}/${segments.length}...`);
-          await ttsClient.synthesize(segment.text, audioPath, {
-            voice,
-            speed: audioConfig.tts.speed,
-            pitch: audioConfig.tts.pitch,
-            proxy: ttsProxy,
-            timeout: ttsTimeout
-          });
+          const { audioPath: resolvedAudioPath } = await synthesizeWithDiskCache(
+            ttsClient,
+            segment.text,
+            audioPath,
+            {
+              voice,
+              speed: audioConfig.tts.speed,
+              pitch: audioConfig.tts.pitch,
+              proxy: ttsProxy,
+              timeout: ttsTimeout,
+            },
+            {
+              enabled: options.ttsCache,
+              cacheDir: ttsCacheDir,
+              force: options.forceTts,
+            },
+          );
 
           audioSegments.push({
-            audioPath,
+            audioPath: resolvedAudioPath,
             pauseBefore: segment.timing.pauseBefore,
             pauseAfter: segment.timing.pauseAfter
           });

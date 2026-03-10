@@ -10,6 +10,7 @@ import { AudioComposer, AudioSegment } from '../../synthesizers/audio-composer.j
 import { appConfig } from '../config.js';
 import { logger } from '../../utils/logger.js';
 import { getSegmentsForSynthesis } from '../../utils/script-synthesis.js';
+import { synthesizeWithDiskCache } from '../../utils/tts-disk-cache.js';
 
 export function createSynthesizeCommand(): Command {
   const cmd = new Command('synthesize');
@@ -17,7 +18,9 @@ export function createSynthesizeCommand(): Command {
 
   cmd
     .argument('<script-file>', '播客脚本文件路径')
-    .action(async (scriptFile: string) => {
+    .option('--no-tts-cache', '禁用 TTS 片段缓存（不支持断点续跑）')
+    .option('--force-tts', '忽略缓存并强制重新合成（覆盖缓存）')
+    .action(async (scriptFile: string, options: { ttsCache: boolean; forceTts?: boolean }) => {
       try {
         logger.info(`开始合成音频: ${scriptFile}`);
 
@@ -44,6 +47,7 @@ export function createSynthesizeCommand(): Command {
 
         // 初始化 TTS 客户端
         const ttsClient = new TTSClient();
+        const ttsCacheDir = join(process.cwd(), 'data', 'cache', 'tts');
 
         // 合成音频片段
         logger.startSpinner(`正在合成 ${segments.length} 个音频片段...`);
@@ -58,16 +62,26 @@ export function createSynthesizeCommand(): Command {
           const audioPath = join(tempDir, `segment-${i}.mp3`);
 
           logger.updateSpinner(`正在合成片段 ${i + 1}/${segments.length}...`);
-          await ttsClient.synthesize(segment.text, audioPath, {
-            voice,
-            speed: audioConfig.tts.speed,
-            pitch: audioConfig.tts.pitch,
-            proxy: ttsProxy,
-            timeout: ttsTimeout
-          });
+          const { audioPath: resolvedAudioPath } = await synthesizeWithDiskCache(
+            ttsClient,
+            segment.text,
+            audioPath,
+            {
+              voice,
+              speed: audioConfig.tts.speed,
+              pitch: audioConfig.tts.pitch,
+              proxy: ttsProxy,
+              timeout: ttsTimeout,
+            },
+            {
+              enabled: options.ttsCache,
+              cacheDir: ttsCacheDir,
+              force: options.forceTts,
+            },
+          );
 
           audioSegments.push({
-            audioPath,
+            audioPath: resolvedAudioPath,
             pauseBefore: segment.timing.pauseBefore,
             pauseAfter: segment.timing.pauseAfter
           });

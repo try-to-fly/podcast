@@ -71,6 +71,12 @@ pnpm dev process generate-script openclaw/openclaw v2026.3.8 --no-cache
 
 # 阶段3: 合成音频
 pnpm dev synthesize data/scripts/openclaw-v2026.3.8-script.json
+
+# 默认启用 TTS 片段缓存（支持断点续跑），缓存目录: data/cache/tts
+# 如需禁用缓存（每次都重新合成）
+pnpm dev synthesize data/scripts/openclaw-v2026.3.8-script.json --no-tts-cache
+# 如需强制重合成并覆盖缓存
+pnpm dev synthesize data/scripts/openclaw-v2026.3.8-script.json --force-tts
 ```
 
 说明：
