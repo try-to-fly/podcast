@@ -11,10 +11,18 @@
 
 ## 架构设计
 
-三阶段流水线：
+增强后的流水线：
 
 ```
-输入源 → [阶段1: 数据采集] → 原始数据 → [阶段2: 内容加工] → 播客脚本 → [阶段3: TTS转换] → 音频文件
+输入源
+  → [阶段1: 数据采集] → data/raw
+  → [阶段1.5: 数据预处理] → data/preprocessed
+  → [阶段2: 多阶段 LLM 加工]
+      → 摘要 data/processed/*-summary.json
+      → 分组 data/processed/*-grouped.json
+      → 结构 data/processed/*-structure.json
+      → 脚本 data/scripts/*-script.json
+  → [阶段3: TTS 转换] → data/audio
 ```
 
 ## 安装
@@ -42,8 +50,11 @@ pnpm dev config set tts.apiKey <your-tts-key>
 # 阶段1: 采集数据
 pnpm dev fetch github-release openclaw/openclaw v2026.3.8
 
-# 阶段2: 加工内容
-pnpm dev process data/raw/openclaw-v2026.3.8.json
+# 阶段1.5: 预处理原始数据
+pnpm dev process preprocess openclaw/openclaw v2026.3.8
+
+# 阶段2: 多阶段 LLM 生成脚本
+pnpm dev process generate-script openclaw/openclaw v2026.3.8
 
 # 阶段3: 合成音频
 pnpm dev synthesize data/scripts/openclaw-v2026.3.8-script.json
@@ -68,12 +79,16 @@ podcast/
 ├── src/
 │   ├── cli/              # CLI 入口和命令
 │   ├── fetchers/         # 数据采集层
-│   ├── processors/       # 内容加工层
+│   ├── processors/       # LLM 客户端等底层处理组件
+│   ├── prompts/          # 多阶段 LLM Prompt
+│   ├── services/         # 预处理与 LLM 管道服务
 │   ├── synthesizers/     # TTS 转换层
 │   ├── types/            # 类型定义
 │   └── utils/            # 工具函数
 ├── data/                 # 数据目录
 │   ├── raw/              # 原始数据
+│   ├── preprocessed/     # 预处理结果
+│   ├── processed/        # 摘要/分组/结构等中间产物
 │   ├── scripts/          # 播客脚本
 │   └── audio/            # 音频文件
 └── config/               # 配置文件

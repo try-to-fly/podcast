@@ -81,6 +81,13 @@ export class Config {
   }
 
   /**
+   * 获取 LLM 模型
+   */
+  getLLMModel(): string {
+    return this.get("llm.model") || "gpt-4-turbo-preview";
+  }
+
+  /**
    * 获取 TTS API Key
    */
   getTTSApiKey(): string {

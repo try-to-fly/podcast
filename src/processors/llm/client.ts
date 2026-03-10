@@ -28,24 +28,111 @@ export class LLMClient {
   }
 
   async generateJSON<T>(prompt: string, options?: {
+    systemPrompt?: string;
     model?: string;
     temperature?: number;
+    maxTokens?: number;
   }): Promise<T> {
     const response = await this.chat([
-      { role: 'system', content: '你是一位专业的播客编剧。请以 JSON 格式输出结果。' },
+      {
+        role: 'system',
+        content: options?.systemPrompt || '你是一位专业的播客编剧。请以 JSON 格式输出结果。'
+      },
       { role: 'user', content: prompt }
     ], {
       ...options,
-      temperature: options?.temperature || 0.5
+      temperature: options?.temperature ?? 0.5,
+      maxTokens: options?.maxTokens
     });
 
-    // 提取 JSON（可能被包裹在 ```json 代码块中）
-    const jsonMatch = response.match(/```json\s*([\s\S]*?)\s*```/) || response.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      throw new Error('LLM 未返回有效的 JSON 格式');
+    return this.extractJSON<T>(response);
+  }
+
+  private extractJSON<T>(response: string): T {
+    const trimmed = response.trim();
+    const direct = this.tryParseJSON<T>(trimmed);
+    if (direct) {
+      return direct;
     }
 
-    const jsonStr = jsonMatch[1] || jsonMatch[0];
-    return JSON.parse(jsonStr);
+    const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+    if (fencedMatch?.[1]) {
+      const fenced = this.tryParseJSON<T>(fencedMatch[1].trim());
+      if (fenced) {
+        return fenced;
+      }
+    }
+
+    const extracted = this.findBalancedJSON(trimmed);
+    if (extracted) {
+      const parsed = this.tryParseJSON<T>(extracted);
+      if (parsed) {
+        return parsed;
+      }
+    }
+
+    throw new Error('LLM 未返回有效的 JSON 格式');
+  }
+
+  private tryParseJSON<T>(text: string): T | null {
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  private findBalancedJSON(text: string): string | null {
+    const startIndex = [...text].findIndex((char) => char === '{' || char === '[');
+    if (startIndex < 0) {
+      return null;
+    }
+
+    const stack: string[] = [];
+    let inString = false;
+    let escaped = false;
+
+    for (let index = startIndex; index < text.length; index++) {
+      const char = text[index];
+
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (char === '\\') {
+          escaped = true;
+        } else if (char === '"') {
+          inString = false;
+        }
+        continue;
+      }
+
+      if (char === '"') {
+        inString = true;
+        continue;
+      }
+
+      if (char === '{' || char === '[') {
+        stack.push(char);
+      } else if (char === '}' || char === ']') {
+        const last = stack.pop();
+        if (!last) {
+          return null;
+        }
+
+        const matches =
+          (last === '{' && char === '}') ||
+          (last === '[' && char === ']');
+
+        if (!matches) {
+          return null;
+        }
+
+        if (stack.length === 0) {
+          return text.slice(startIndex, index + 1);
+        }
+      }
+    }
+
+    return null;
   }
 }

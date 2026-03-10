@@ -1,0 +1,138 @@
+import { RawReleaseData } from "./raw-data.js";
+
+export type ReleaseSourceType = "pr" | "issue" | "release-note";
+
+export type ChangeType =
+  | "feature"
+  | "bugfix"
+  | "docs"
+  | "refactor"
+  | "performance"
+  | "security"
+  | "chore";
+
+export interface FilteredReleaseItem {
+  id: string;
+  sourceType: ReleaseSourceType;
+  number?: number;
+  title: string;
+  reason: string;
+}
+
+export interface PreprocessedReleaseItem {
+  id: string;
+  sourceType: ReleaseSourceType;
+  number?: number;
+  title: string;
+  summary: string;
+  author: string;
+  labels: string[];
+  category: string;
+  subcategory?: string;
+  changeType: ChangeType;
+  keywords: string[];
+  breakingChange: boolean;
+  priorityScore: number;
+  releaseSection: "changes" | "breaking" | "fixes" | "unknown";
+  sourceReferences: {
+    detailKey?: string;
+    releaseNoteText?: string;
+    relatedPRs: number[];
+    relatedIssues: number[];
+  };
+  stats?: {
+    commits?: number;
+    filesChanged?: number;
+    additions?: number;
+    deletions?: number;
+    comments?: number;
+  };
+}
+
+export interface PreprocessedReleaseData {
+  source: RawReleaseData["source"];
+  metadata: RawReleaseData["metadata"] & {
+    repoSlug: string;
+    preprocessedAt: string;
+  };
+  summary: {
+    totalCandidates: number;
+    keptItems: number;
+    filteredItems: number;
+    breakingCount: number;
+    byCategory: Record<string, number>;
+    byChangeType: Record<string, number>;
+  };
+  items: PreprocessedReleaseItem[];
+  filteredOut: FilteredReleaseItem[];
+}
+
+export interface SummaryStageItem {
+  id: string;
+  headline: string;
+  summary: string;
+  userImpact: string;
+  technicalHighlights: string[];
+  keywords: string[];
+  category: string;
+  changeType: ChangeType;
+  breakingChange: boolean;
+  priorityScore: number;
+}
+
+export interface SummaryStageResult {
+  metadata: {
+    repository: string;
+    version: string;
+    generatedAt: string;
+    totalItems: number;
+    batches: number;
+  };
+  items: SummaryStageItem[];
+}
+
+export interface TopicGroup {
+  id: string;
+  title: string;
+  theme: string;
+  rationale: string;
+  priorityScore: number;
+  itemIds: string[];
+  highlights: string[];
+  narrativeGoal: string;
+}
+
+export interface GroupedStageResult {
+  metadata: {
+    repository: string;
+    version: string;
+    generatedAt: string;
+    totalGroups: number;
+  };
+  groups: TopicGroup[];
+}
+
+export interface NarrativeSegmentPlan {
+  id: string;
+  type: "intro" | "topic" | "qa" | "outro";
+  speaker: "host" | "guest";
+  topicId?: string;
+  title: string;
+  objective: string;
+  itemIds: string[];
+  keyPoints: string[];
+  emphasis?: string[];
+}
+
+export interface NarrativeStructureStageResult {
+  metadata: {
+    repository: string;
+    version: string;
+    generatedAt: string;
+    segmentCount: number;
+  };
+  storyArc: string;
+  hook: string;
+  closing: string;
+  segments: NarrativeSegmentPlan[];
+}

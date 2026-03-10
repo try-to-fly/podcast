@@ -1,0 +1,414 @@
+import { LLMClient } from "../processors/llm/client.js";
+import {
+  GROUPING_SYSTEM_PROMPT,
+  buildGroupingPrompt,
+} from "../prompts/grouping.js";
+import { SCRIPT_SYSTEM_PROMPT, buildScriptPrompt } from "../prompts/script.js";
+import {
+  STRUCTURE_SYSTEM_PROMPT,
+  buildStructurePrompt,
+} from "../prompts/structure.js";
+import { SUMMARY_SYSTEM_PROMPT, buildSummaryPrompt } from "../prompts/summary.js";
+import { PodcastScript } from "../types/podcast-script.js";
+import {
+  GroupedStageResult,
+  NarrativeStructureStageResult,
+  PreprocessedReleaseData,
+  PreprocessedReleaseItem,
+  SummaryStageItem,
+  SummaryStageResult,
+  TopicGroup,
+} from "../types/processing.js";
+import { logger } from "../utils/logger.js";
+
+export interface LLMPipelineArtifacts {
+  summary: SummaryStageResult;
+  grouped: GroupedStageResult;
+  structure: NarrativeStructureStageResult;
+  script: PodcastScript;
+}
+
+export class LLMPipeline {
+  private llmClient: LLMClient;
+
+  constructor(
+    apiKey: string,
+    private readonly model: string,
+    baseUrl?: string,
+  ) {
+    this.llmClient = new LLMClient(apiKey, baseUrl);
+  }
+
+  async process(input: PreprocessedReleaseData): Promise<LLMPipelineArtifacts> {
+    if (input.items.length === 0) {
+      throw new Error("预处理结果为空，无法继续生成脚本");
+    }
+
+    const summary = await this.runSummaryStage(input);
+    const grouped = await this.runGroupingStage(input, summary);
+    const structure = await this.runStructureStage(input, summary, grouped);
+    const script = await this.runScriptStage(input, summary, grouped, structure);
+
+    return {
+      summary,
+      grouped,
+      structure,
+      script,
+    };
+  }
+
+  private async runSummaryStage(
+    input: PreprocessedReleaseData,
+  ): Promise<SummaryStageResult> {
+    logger.startSpinner("阶段 2.1/4：LLM 正在理解内容并生成摘要...");
+
+    try {
+      const batchSize = 12;
+      const batches = this.chunk(input.items, batchSize);
+      const items: SummaryStageItem[] = [];
+
+      for (const batch of batches) {
+        const prompt = buildSummaryPrompt(
+          input.metadata.repository,
+          input.metadata.version,
+          batch,
+        );
+        const response = await this.llmClient.generateJSON<{ items: SummaryStageItem[] }>(prompt, {
+          systemPrompt: SUMMARY_SYSTEM_PROMPT,
+          model: this.model,
+          temperature: 0.2,
+          maxTokens: 3000,
+        });
+
+        items.push(...this.normalizeSummaryItems(batch, response.items || []));
+      }
+
+      const result: SummaryStageResult = {
+        metadata: {
+          repository: input.metadata.repository,
+          version: input.metadata.version,
+          generatedAt: new Date().toISOString(),
+          totalItems: items.length,
+          batches: batches.length,
+        },
+        items,
+      };
+
+      logger.succeedSpinner(`摘要阶段完成，共 ${items.length} 条`);
+      return result;
+    } catch (error) {
+      logger.failSpinner("摘要阶段失败");
+      throw error;
+    }
+  }
+
+  private async runGroupingStage(
+    input: PreprocessedReleaseData,
+    summary: SummaryStageResult,
+  ): Promise<GroupedStageResult> {
+    logger.startSpinner("阶段 2.2/4：LLM 正在做主题分组...");
+
+    try {
+      const prompt = buildGroupingPrompt(
+        input.metadata.repository,
+        input.metadata.version,
+        summary.items,
+      );
+      const response = await this.llmClient.generateJSON<{ groups: TopicGroup[] }>(prompt, {
+        systemPrompt: GROUPING_SYSTEM_PROMPT,
+        model: this.model,
+        temperature: 0.25,
+        maxTokens: 2500,
+      });
+
+      const groups = this.normalizeGroups(summary, response.groups || []);
+      const result: GroupedStageResult = {
+        metadata: {
+          repository: input.metadata.repository,
+          version: input.metadata.version,
+          generatedAt: new Date().toISOString(),
+          totalGroups: groups.length,
+        },
+        groups,
+      };
+
+      logger.succeedSpinner(`主题分组完成，共 ${groups.length} 组`);
+      return result;
+    } catch (error) {
+      logger.failSpinner("主题分组失败");
+      throw error;
+    }
+  }
+
+  private async runStructureStage(
+    input: PreprocessedReleaseData,
+    summary: SummaryStageResult,
+    grouped: GroupedStageResult,
+  ): Promise<NarrativeStructureStageResult> {
+    logger.startSpinner("阶段 2.3/4：LLM 正在设计叙事结构...");
+
+    try {
+      const prompt = buildStructurePrompt(
+        input.metadata.repository,
+        input.metadata.version,
+        grouped,
+        summary,
+      );
+      const response = await this.llmClient.generateJSON<NarrativeStructureStageResult>(prompt, {
+        systemPrompt: STRUCTURE_SYSTEM_PROMPT,
+        model: this.model,
+        temperature: 0.35,
+        maxTokens: 2500,
+      });
+
+      const result = this.normalizeStructure(grouped, response);
+      logger.succeedSpinner(`叙事结构完成，共 ${result.segments.length} 个段落规划`);
+      return result;
+    } catch (error) {
+      logger.failSpinner("叙事结构设计失败");
+      throw error;
+    }
+  }
+
+  private async runScriptStage(
+    input: PreprocessedReleaseData,
+    summary: SummaryStageResult,
+    grouped: GroupedStageResult,
+    structure: NarrativeStructureStageResult,
+  ): Promise<PodcastScript> {
+    logger.startSpinner("阶段 2.4/4：LLM 正在生成最终播客脚本...");
+
+    try {
+      const prompt = buildScriptPrompt(
+        input.metadata.repository,
+        input.metadata.version,
+        summary,
+        grouped,
+        structure,
+      );
+      const script = await this.llmClient.generateJSON<PodcastScript>(prompt, {
+        systemPrompt: SCRIPT_SYSTEM_PROMPT,
+        model: this.model,
+        temperature: 0.55,
+        maxTokens: 4000,
+      });
+
+      this.validateScript(script);
+      logger.succeedSpinner(`脚本生成完成，共 ${script.segments.length} 个片段`);
+      return script;
+    } catch (error) {
+      logger.failSpinner("脚本生成失败");
+      throw error;
+    }
+  }
+
+  private normalizeSummaryItems(
+    originals: PreprocessedReleaseItem[],
+    generated: SummaryStageItem[],
+  ): SummaryStageItem[] {
+    const generatedMap = new Map(generated.map((item) => [item.id, item]));
+
+    return originals.map((item) => {
+      const draft = generatedMap.get(item.id);
+      return {
+        id: item.id,
+        headline: draft?.headline?.trim() || item.title,
+        summary: draft?.summary?.trim() || item.summary,
+        userImpact: draft?.userImpact?.trim() || item.summary,
+        technicalHighlights: this.ensureStringArray(draft?.technicalHighlights, item.keywords),
+        keywords: this.ensureStringArray(draft?.keywords, item.keywords).slice(0, 6),
+        category: draft?.category || item.category,
+        changeType: draft?.changeType || item.changeType,
+        breakingChange: draft?.breakingChange ?? item.breakingChange,
+        priorityScore: draft?.priorityScore ?? item.priorityScore,
+      };
+    });
+  }
+
+  private normalizeGroups(
+    summary: SummaryStageResult,
+    groups: TopicGroup[],
+  ): TopicGroup[] {
+    const knownIds = new Set(summary.items.map((item) => item.id));
+    const normalized = groups
+      .map((group, index) => ({
+        id: group.id || `topic-${index + 1}`,
+        title: group.title?.trim() || `主题 ${index + 1}`,
+        theme: group.theme?.trim() || group.title?.trim() || `主题 ${index + 1}`,
+        rationale: group.rationale?.trim() || "围绕相近的用户价值与技术背景组织。",
+        priorityScore: group.priorityScore ?? 60,
+        itemIds: (group.itemIds || []).filter((id) => knownIds.has(id)),
+        highlights: this.ensureStringArray(group.highlights, []),
+        narrativeGoal: group.narrativeGoal?.trim() || "解释本次版本中的一组相关变化。",
+      }))
+      .filter((group) => group.itemIds.length > 0);
+
+    if (normalized.length > 0) {
+      return normalized.sort((a, b) => b.priorityScore - a.priorityScore);
+    }
+
+    return this.buildFallbackGroups(summary);
+  }
+
+  private buildFallbackGroups(summary: SummaryStageResult): TopicGroup[] {
+    const byCategory = new Map<string, SummaryStageItem[]>();
+
+    for (const item of summary.items) {
+      const current = byCategory.get(item.category) || [];
+      current.push(item);
+      byCategory.set(item.category, current);
+    }
+
+    return Array.from(byCategory.entries())
+      .slice(0, 5)
+      .map(([category, items], index) => ({
+        id: `topic-${index + 1}`,
+        title: `${category} 更新`,
+        theme: `${category} 方向的核心变化`,
+        rationale: "基于相同功能域自动分组。",
+        priorityScore: Math.max(...items.map((item) => item.priorityScore)),
+        itemIds: items.map((item) => item.id),
+        highlights: items.slice(0, 3).map((item) => item.headline),
+        narrativeGoal: "帮助听众快速把握这一功能域的更新重点。",
+      }))
+      .sort((a, b) => b.priorityScore - a.priorityScore);
+  }
+
+  private normalizeStructure(
+    grouped: GroupedStageResult,
+    structure: NarrativeStructureStageResult,
+  ): NarrativeStructureStageResult {
+    const knownIds = new Set(grouped.groups.flatMap((group) => group.itemIds));
+    const normalizedSegments = (structure.segments || []).map((segment, index) => ({
+      id: segment.id || `segment-${index + 1}`,
+      type: segment.type,
+      speaker: segment.speaker,
+      topicId: segment.topicId,
+      title: segment.title?.trim() || `段落 ${index + 1}`,
+      objective: segment.objective?.trim() || "解释本段要讲的核心信息。",
+      itemIds: (segment.itemIds || []).filter((id) => knownIds.has(id)),
+      keyPoints: this.ensureStringArray(segment.keyPoints, []),
+      emphasis: this.ensureStringArray(segment.emphasis, []),
+    }));
+
+    const hasIntro = normalizedSegments.some((segment) => segment.type === "intro");
+    const hasOutro = normalizedSegments.some((segment) => segment.type === "outro");
+
+    const fallback = this.buildFallbackStructure(grouped);
+    const segments =
+      normalizedSegments.length > 0 && hasIntro && hasOutro
+        ? normalizedSegments
+        : fallback.segments;
+
+    return {
+      metadata: {
+        repository: structure.metadata?.repository || grouped.metadata.repository,
+        version: structure.metadata?.version || grouped.metadata.version,
+        generatedAt: new Date().toISOString(),
+        segmentCount: segments.length,
+      },
+      storyArc:
+        structure.storyArc?.trim() ||
+        fallback.storyArc,
+      hook:
+        structure.hook?.trim() ||
+        fallback.hook,
+      closing:
+        structure.closing?.trim() ||
+        fallback.closing,
+      segments,
+    };
+  }
+
+  private buildFallbackStructure(
+    grouped: GroupedStageResult,
+  ): NarrativeStructureStageResult {
+    const segments = [
+      {
+        id: "intro-1",
+        type: "intro" as const,
+        speaker: "host" as const,
+        title: "版本总览",
+        objective: "交代版本背景与本期重点。",
+        itemIds: [],
+        keyPoints: ["版本背景", "本期最值得关注的更新"],
+        emphasis: grouped.groups.slice(0, 2).map((group) => group.title),
+      },
+      ...grouped.groups.flatMap((group, index) => [
+        {
+          id: `topic-${index + 1}`,
+          type: "topic" as const,
+          speaker: "host" as const,
+          topicId: group.id,
+          title: group.title,
+          objective: `引出 ${group.title} 这个主题。`,
+          itemIds: group.itemIds.slice(0, 2),
+          keyPoints: group.highlights.slice(0, 3),
+          emphasis: [group.title],
+        },
+        {
+          id: `qa-${index + 1}`,
+          type: "qa" as const,
+          speaker: "guest" as const,
+          topicId: group.id,
+          title: `${group.title} 解析`,
+          objective: group.narrativeGoal,
+          itemIds: group.itemIds,
+          keyPoints: group.highlights.slice(0, 4),
+          emphasis: group.highlights.slice(0, 2),
+        },
+      ]),
+      {
+        id: "outro-1",
+        type: "outro" as const,
+        speaker: "host" as const,
+        title: "收束总结",
+        objective: "总结本次版本的核心价值。",
+        itemIds: [],
+        keyPoints: ["复盘高优先级主题", "给听众一个简短结论"],
+        emphasis: grouped.groups.slice(0, 2).map((group) => group.title),
+      },
+    ];
+
+    return {
+      metadata: {
+        repository: grouped.metadata.repository,
+        version: grouped.metadata.version,
+        generatedAt: new Date().toISOString(),
+        segmentCount: segments.length,
+      },
+      storyArc: "从版本总览切入，再逐个讲重点主题，最后给出整体判断。",
+      hook: grouped.groups[0]?.title || "版本更新亮点",
+      closing: "收束版本价值并提示后续关注点。",
+      segments,
+    };
+  }
+
+  private ensureStringArray(value: unknown, fallback: string[]): string[] {
+    if (Array.isArray(value)) {
+      return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+    }
+
+    return fallback;
+  }
+
+  private chunk<T>(items: T[], size: number): T[][] {
+    const batches: T[][] = [];
+    for (let index = 0; index < items.length; index += size) {
+      batches.push(items.slice(index, index + size));
+    }
+    return batches;
+  }
+
+  private validateScript(script: PodcastScript): void {
+    if (!script.metadata || !script.segments || script.segments.length === 0) {
+      throw new Error("脚本格式不正确：缺少 metadata 或 segments");
+    }
+
+    for (const segment of script.segments) {
+      if (!segment.type || !segment.speaker || !segment.text || !segment.timing) {
+        throw new Error("脚本格式不正确：segment 缺少必需字段");
+      }
+    }
+  }
+}

@@ -1,0 +1,74 @@
+import {
+  GroupedStageResult,
+  NarrativeStructureStageResult,
+  SummaryStageResult,
+} from "../types/processing.js";
+
+export const SCRIPT_SYSTEM_PROMPT =
+  "你是一位专业中文科技播客编剧，擅长把结构化技术信息写成自然、准确、有节奏的主持人/嘉宾对话。请严格输出 JSON。";
+
+export function buildScriptPrompt(
+  repository: string,
+  version: string,
+  summaries: SummaryStageResult,
+  grouped: GroupedStageResult,
+  structure: NarrativeStructureStageResult,
+): string {
+  return `
+请根据现有的摘要、主题分组和叙事结构，生成最终的播客脚本。
+
+# Release 信息
+- 项目: ${repository}
+- 版本: ${version}
+
+# 摘要
+${JSON.stringify(summaries.items, null, 2)}
+
+# 主题分组
+${JSON.stringify(grouped.groups, null, 2)}
+
+# 叙事结构
+${JSON.stringify(structure, null, 2)}
+
+# 写作要求
+1. 全文使用自然、流畅、口语化的中文。
+2. 主持人负责提问和转场；嘉宾负责解释原因、影响和技术亮点。
+3. 不要逐条照念 PR 标题，要把信息组织成听众能理解的叙事。
+4. 对 breaking changes、高优先级主题要明确点出来。
+5. 每个 segment 的 text 控制在适合 TTS 播报的长度，避免过长长句。
+
+# 停顿规则
+- intro/outro 的段尾 pauseAfter 建议 600
+- topic 默认 pauseBefore 900, pauseAfter 700
+- qa 默认 pauseBefore 0, pauseAfter 500
+- 主题切换时可提高 pauseBefore
+
+# 输出格式
+请严格输出如下 JSON：
+{
+  "metadata": {
+    "title": "${repository.split("/").pop() || repository} ${version} 更新解读",
+    "description": "一句话说明本期重点",
+    "duration": 180,
+    "generatedAt": "ISO 时间"
+  },
+  "segments": [
+    {
+      "type": "intro",
+      "speaker": "host",
+      "text": "脚本文案",
+      "timing": {
+        "pauseBefore": 0,
+        "pauseAfter": 600,
+        "emphasis": ["可选"]
+      },
+      "metadata": {
+        "category": "主题名",
+        "relatedPRs": [123],
+        "relatedIssues": [99]
+      }
+    }
+  ]
+}
+`.trim();
+}

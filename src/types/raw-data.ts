@@ -48,6 +48,7 @@ export interface IssueDetail {
   body: string;
   author: string;
   labels: string[];
+  state?: string;
   comments: Comment[];
 }
 

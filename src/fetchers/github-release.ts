@@ -90,7 +90,7 @@ export class GitHubReleaseFetcher extends BaseFetcher<RawReleaseData> {
       }
 
       // 提取列表项
-      if (currentCategory && trimmed.startsWith('*')) {
+      if (currentCategory && /^[-*]\s+/.test(trimmed)) {
         const item = this.parseReleaseItem(trimmed);
         if (item) {
           categories[currentCategory].push(item);
@@ -106,7 +106,7 @@ export class GitHubReleaseFetcher extends BaseFetcher<RawReleaseData> {
    */
   private parseReleaseItem(text: string): ReleaseItem | null {
     // 移除列表标记
-    const cleaned = text.replace(/^\*\s*/, '');
+    const cleaned = text.replace(/^[-*]\s*/, '');
 
     // 提取 PR/Issue 编号
     const prMatch = cleaned.match(/#(\d+)/);

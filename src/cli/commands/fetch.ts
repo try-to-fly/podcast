@@ -1,10 +1,10 @@
 // 阶段1: 数据采集命令
 
 import { Command } from 'commander';
-import { join } from 'path';
 import { GitHubReleaseFetcher } from '../../fetchers/github-release.js';
 import { writeJSON } from '../../utils/file-io.js';
 import { logger } from '../../utils/logger.js';
+import { getReleaseFilePaths } from '../../utils/release-paths.js';
 
 export function createFetchCommand(): Command {
   const cmd = new Command('fetch');
@@ -21,8 +21,7 @@ export function createFetchCommand(): Command {
         const data = await fetcher.fetch(repo, version);
 
         // 生成输出文件名
-        const repoName = repo.split('/')[1] || repo;
-        const outputPath = join(process.cwd(), 'data', 'raw', `${repoName}-${version}.json`);
+        const outputPath = getReleaseFilePaths(repo, version).raw;
 
         // 保存数据
         await writeJSON(outputPath, data);
