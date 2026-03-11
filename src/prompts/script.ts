@@ -68,9 +68,9 @@ ${JSON.stringify({
   closing: structure.closing,
   segments: structure.segments.map(seg => ({
     title: seg.title,
-    groupIds: seg.groupIds,
+    objective: seg.objective,
     itemIds: seg.itemIds,
-    narrativeAngle: seg.narrativeAngle,
+    keyPoints: seg.keyPoints,
   })),
 }, null, 2)}
 

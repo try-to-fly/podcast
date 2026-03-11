@@ -657,6 +657,9 @@ export class LLMPipeline {
       }
 
       const attempts = Math.max(1, options.retries);
+      let charCount = 0;
+      let lastUpdateTime = Date.now();
+
       const script = await pRetry(
         () =>
           this.llmClient.generateJSON<PodcastScript>(prompt, {
@@ -664,7 +667,16 @@ export class LLMPipeline {
             model: this.model,
             temperature: 0.55,
             maxTokens: 4000,
-            timeout: 600000,  // 脚本生成阶段使用 10 分钟超时
+            stream: true,  // 启用流式输出
+            onProgress: (chunk: string) => {
+              charCount += chunk.length;
+              const now = Date.now();
+              // 每 500ms 更新一次进度
+              if (now - lastUpdateTime > 500) {
+                logger.updateSpinner(`阶段 2.4/4：LLM 正在生成最终播客脚本... (已生成 ${charCount} 字符)`);
+                lastUpdateTime = now;
+              }
+            },
           }),
         {
           retries: attempts - 1,
@@ -674,14 +686,17 @@ export class LLMPipeline {
           factor: 2,               // 指数因子（2s → 4s → 8s → 16s → 30s）
           randomize: true,         // 添加随机抖动，避免雷鸣群效应
           onFailedAttempt: (error) => {
-            const delaySeconds = error.computedDelay && !isNaN(error.computedDelay)
-              ? Math.round(error.computedDelay / 1000)
+            const delaySeconds = (error as any).computedDelay && !isNaN((error as any).computedDelay)
+              ? Math.round((error as any).computedDelay / 1000)
               : 0;
             logger.warn(
               `脚本生成失败（第 ${error.attemptNumber}/${attempts} 次尝试），` +
               `${error.retriesLeft} 次重试剩余` +
               (delaySeconds > 0 ? `，等待 ${delaySeconds}s 后重试...` : '...')
             );
+            // 重置计数器
+            charCount = 0;
+            lastUpdateTime = Date.now();
           },
         },
       );

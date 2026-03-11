@@ -95,7 +95,13 @@ export class LLMClient {
     temperature?: number;
     maxTokens?: number;
     timeout?: number;  // 支持动态超时配置
+    stream?: boolean;  // 是否使用流式输出
+    onProgress?: (chunk: string) => void;  // 流式输出回调
   }): Promise<T> {
+    if (options?.stream) {
+      return this.generateJSONStream<T>(prompt, options);
+    }
+
     const response = await this.chat([
       {
         role: 'system',
@@ -110,6 +116,86 @@ export class LLMClient {
     });
 
     return this.extractJSON<T>(response);
+  }
+
+  private async generateJSONStream<T>(prompt: string, options: {
+    systemPrompt?: string;
+    model?: string;
+    temperature?: number;
+    maxTokens?: number;
+    timeout?: number;
+    onProgress?: (chunk: string) => void;
+  }): Promise<T> {
+    const url = `${this.baseUrl}/chat/completions`;
+    const data = {
+      model: options.model || 'gpt-4-turbo-preview',
+      messages: [
+        {
+          role: 'system',
+          content: options.systemPrompt || '你是一位专业的播客编剧。请以 JSON 格式输出结果。'
+        },
+        { role: 'user', content: prompt }
+      ],
+      temperature: options.temperature ?? 0.5,
+      max_tokens: options.maxTokens || 4000,
+      stream: true,
+    };
+
+    let fullResponse = '';
+
+    try {
+      const response = await axios.post(url, data, {
+        headers: {
+          'Authorization': `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        timeout: options.timeout || this.timeout,
+        responseType: 'stream',
+      });
+
+      return new Promise((resolve, reject) => {
+        response.data.on('data', (chunk: Buffer) => {
+          const lines = chunk.toString().split('\n').filter(line => line.trim() !== '');
+
+          for (const line of lines) {
+            if (line.startsWith('data: ')) {
+              const data = line.slice(6);
+              if (data === '[DONE]') {
+                continue;
+              }
+
+              try {
+                const parsed = JSON.parse(data);
+                const content = parsed.choices?.[0]?.delta?.content || '';
+                if (content) {
+                  fullResponse += content;
+                  if (options.onProgress) {
+                    options.onProgress(content);
+                  }
+                }
+              } catch (e) {
+                // 忽略解析错误
+              }
+            }
+          }
+        });
+
+        response.data.on('end', () => {
+          try {
+            const result = this.extractJSON<T>(fullResponse);
+            resolve(result);
+          } catch (error) {
+            reject(error);
+          }
+        });
+
+        response.data.on('error', (error: Error) => {
+          reject(this.handleError(error));
+        });
+      });
+    } catch (error) {
+      throw this.handleError(error);
+    }
   }
 
   private extractJSON<T>(response: string): T {
