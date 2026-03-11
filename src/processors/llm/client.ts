@@ -8,7 +8,9 @@ export class LLMClient {
   constructor(apiKey: string, baseUrl?: string) {
     this.client = new OpenAI({
       apiKey,
-      ...(baseUrl && { baseURL: baseUrl })
+      ...(baseUrl && { baseURL: baseUrl }),
+      timeout: 300000,      // 5分钟超时
+      maxRetries: 2,        // SDK 内置重试2次
     });
   }
 

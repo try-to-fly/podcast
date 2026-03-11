@@ -11,7 +11,10 @@ import {
   STRUCTURE_SYSTEM_PROMPT,
   buildStructurePrompt,
 } from "../prompts/structure.js";
-import { SUMMARY_SYSTEM_PROMPT, buildSummaryPrompt } from "../prompts/summary.js";
+import {
+  SUMMARY_SYSTEM_PROMPT,
+  buildSummaryPrompt,
+} from "../prompts/summary.js";
 import { PodcastScript } from "../types/podcast-script.js";
 import {
   GroupedStageResult,
@@ -126,13 +129,19 @@ export class LLMPipeline {
       cacheMaxAge,
       retries,
     });
-    const script = await this.runScriptStage(input, summary, grouped, structure, {
-      path: options.stagePaths?.script,
-      useCache,
-      force: forceStages.has("script"),
-      cacheMaxAge,
-      retries,
-    });
+    const script = await this.runScriptStage(
+      input,
+      summary,
+      grouped,
+      structure,
+      {
+        path: options.stagePaths?.script,
+        useCache,
+        force: forceStages.has("script"),
+        cacheMaxAge,
+        retries,
+      },
+    );
 
     return {
       summary,
@@ -224,7 +233,8 @@ export class LLMPipeline {
             metadata: {
               repository: input.metadata.repository,
               version: input.metadata.version,
-              generatedAt: cached?.metadata?.generatedAt || new Date().toISOString(),
+              generatedAt:
+                cached?.metadata?.generatedAt || new Date().toISOString(),
               totalItems: items.length,
               batches: batches.length,
               expectedTotalItems: expectedTotal,
@@ -293,19 +303,35 @@ export class LLMPipeline {
 
           const response = await pRetry(
             () =>
-              this.llmClient.generateJSON<{ items: SummaryStageItem[] }>(prompt, {
-                systemPrompt: SUMMARY_SYSTEM_PROMPT,
-                model: this.model,
-                temperature: 0.2,
-                maxTokens: 3000,
-              }),
+              this.llmClient.generateJSON<{ items: SummaryStageItem[] }>(
+                prompt,
+                {
+                  systemPrompt: SUMMARY_SYSTEM_PROMPT,
+                  model: this.model,
+                  temperature: 0.2,
+                  maxTokens: 3000,
+                },
+              ),
             {
               retries: attempts - 1,
               shouldRetry: (error) => this.isRetriableLLMError(error),
+              minTimeout: 1000,        // 首次重试等待1秒
+              maxTimeout: 10000,       // 最大等待10秒
+              factor: 2,               // 指数因子（1s → 2s → 4s → 8s → 10s）
+              randomize: true,         // 添加随机抖动，避免雷鸣群效应
+              onFailedAttempt: (error) => {
+                logger.warn(
+                  `摘要生成失败（第 ${error.attemptNumber}/${attempts} 次尝试），` +
+                  `${error.retriesLeft} 次重试剩余，等待 ${Math.round(error.computedDelay / 1000)}s 后重试...`
+                );
+              },
             },
           );
 
-          const normalized = this.normalizeSummaryItems(batch, response.items || []);
+          const normalized = this.normalizeSummaryItems(
+            batch,
+            response.items || [],
+          );
           for (const item of normalized) {
             itemsById.set(item.id, item);
           }
@@ -368,13 +394,19 @@ export class LLMPipeline {
   private async runGroupingStage(
     input: PreprocessedReleaseData,
     summary: SummaryStageResult,
-    options: { path?: string; useCache: boolean; force: boolean; cacheMaxAge: number; retries: number },
+    options: {
+      path?: string;
+      useCache: boolean;
+      force: boolean;
+      cacheMaxAge: number;
+      retries: number;
+    },
   ): Promise<GroupedStageResult> {
     logger.startSpinner("阶段 2.2/4：LLM 正在做主题分组...");
 
     try {
       // 精简输入数据，移除 rawContent 等占用空间大但对分组无用的字段
-      const simplifiedItems = summary.items.map(item => ({
+      const simplifiedItems = summary.items.map((item) => ({
         id: item.id,
         headline: item.headline,
         summary: item.summary,
@@ -414,7 +446,9 @@ export class LLMPipeline {
         options.cacheMaxAge,
       );
       if (cached) {
-        logger.succeedSpinner(`主题分组命中缓存，共 ${cached.groups.length} 组`);
+        logger.succeedSpinner(
+          `主题分组命中缓存，共 ${cached.groups.length} 组`,
+        );
         return cached;
       }
 
@@ -427,27 +461,44 @@ export class LLMPipeline {
             temperature: 0.25,
             maxTokens: 32000,
           }),
-        { retries: attempts - 1, shouldRetry: (error) => this.isRetriableLLMError(error) },
+        {
+          retries: attempts - 1,
+          shouldRetry: (error) => this.isRetriableLLMError(error),
+          minTimeout: 2000,        // 首次重试等待2秒
+          maxTimeout: 20000,       // 最大等待20秒
+          factor: 2,               // 指数因子（2s → 4s → 8s → 16s → 20s）
+          randomize: true,         // 添加随机抖动，避免雷鸣群效应
+          onFailedAttempt: (error) => {
+            logger.warn(
+              `分组失败（第 ${error.attemptNumber}/${attempts} 次尝试），` +
+              `${error.retriesLeft} 次重试剩余，等待 ${Math.round(error.computedDelay / 1000)}s 后重试...`
+            );
+          },
+        },
       );
 
       const groups = this.normalizeGroups(summary, response.groups || []);
 
       // 计算覆盖率统计
-      const coveredItemIds = new Set(groups.flatMap(g => g.itemIds));
+      const coveredItemIds = new Set(groups.flatMap((g) => g.itemIds));
       const coverageRate = coveredItemIds.size / summary.items.length;
 
-      const result = this.attachCacheToStage("grouped", {
-        metadata: {
-          repository: input.metadata.repository,
-          version: input.metadata.version,
-          generatedAt: new Date().toISOString(),
-          totalGroups: groups.length,
-          totalItems: summary.items.length,
-          coveredItems: coveredItemIds.size,
-          coverageRate: Math.round(coverageRate * 1000) / 1000, // 保留 3 位小数
+      const result = this.attachCacheToStage(
+        "grouped",
+        {
+          metadata: {
+            repository: input.metadata.repository,
+            version: input.metadata.version,
+            generatedAt: new Date().toISOString(),
+            totalGroups: groups.length,
+            totalItems: summary.items.length,
+            coveredItems: coveredItemIds.size,
+            coverageRate: Math.round(coverageRate * 1000) / 1000, // 保留 3 位小数
+          },
+          groups,
         },
-        groups,
-      }, cacheKey);
+        cacheKey,
+      );
 
       await this.persistStageResult("grouped", options.path, result);
       logger.succeedSpinner(`主题分组完成，共 ${groups.length} 组`);
@@ -462,7 +513,13 @@ export class LLMPipeline {
     input: PreprocessedReleaseData,
     summary: SummaryStageResult,
     grouped: GroupedStageResult,
-    options: { path?: string; useCache: boolean; force: boolean; cacheMaxAge: number; retries: number },
+    options: {
+      path?: string;
+      useCache: boolean;
+      force: boolean;
+      cacheMaxAge: number;
+      retries: number;
+    },
   ): Promise<NarrativeStructureStageResult> {
     logger.startSpinner("阶段 2.3/4：LLM 正在设计叙事结构...");
 
@@ -481,21 +538,24 @@ export class LLMPipeline {
         maxTokens: 2500,
       });
 
-      const cached = await this.tryReadStageCache<NarrativeStructureStageResult>(
-        "structure",
-        options.path,
-        cacheKey,
-        (value) => {
-          if (!Array.isArray(value.segments)) {
-            throw new Error("结构缓存格式不正确");
-          }
-        },
-        options.useCache,
-        options.force,
-        options.cacheMaxAge,
-      );
+      const cached =
+        await this.tryReadStageCache<NarrativeStructureStageResult>(
+          "structure",
+          options.path,
+          cacheKey,
+          (value) => {
+            if (!Array.isArray(value.segments)) {
+              throw new Error("结构缓存格式不正确");
+            }
+          },
+          options.useCache,
+          options.force,
+          options.cacheMaxAge,
+        );
       if (cached) {
-        logger.succeedSpinner(`叙事结构命中缓存，共 ${cached.segments.length} 个段落规划`);
+        logger.succeedSpinner(
+          `叙事结构命中缓存，共 ${cached.segments.length} 个段落规划`,
+        );
         return cached;
       }
 
@@ -508,7 +568,20 @@ export class LLMPipeline {
             temperature: 0.35,
             maxTokens: 2500,
           }),
-        { retries: attempts - 1, shouldRetry: (error) => this.isRetriableLLMError(error) },
+        {
+          retries: attempts - 1,
+          shouldRetry: (error) => this.isRetriableLLMError(error),
+          minTimeout: 2000,        // 首次重试等待2秒
+          maxTimeout: 20000,       // 最大等待20秒
+          factor: 2,               // 指数因子（2s → 4s → 8s → 16s → 20s）
+          randomize: true,         // 添加随机抖动，避免雷鸣群效应
+          onFailedAttempt: (error) => {
+            logger.warn(
+              `结构生成失败（第 ${error.attemptNumber}/${attempts} 次尝试），` +
+              `${error.retriesLeft} 次重试剩余，等待 ${Math.round(error.computedDelay / 1000)}s 后重试...`
+            );
+          },
+        },
       );
 
       const result = this.attachCacheToStage(
@@ -517,7 +590,9 @@ export class LLMPipeline {
         cacheKey,
       );
       await this.persistStageResult("structure", options.path, result);
-      logger.succeedSpinner(`叙事结构完成，共 ${result.segments.length} 个段落规划`);
+      logger.succeedSpinner(
+        `叙事结构完成，共 ${result.segments.length} 个段落规划`,
+      );
       return result;
     } catch (error) {
       logger.failSpinner("叙事结构设计失败");
@@ -530,7 +605,13 @@ export class LLMPipeline {
     summary: SummaryStageResult,
     grouped: GroupedStageResult,
     structure: NarrativeStructureStageResult,
-    options: { path?: string; useCache: boolean; force: boolean; cacheMaxAge: number; retries: number },
+    options: {
+      path?: string;
+      useCache: boolean;
+      force: boolean;
+      cacheMaxAge: number;
+      retries: number;
+    },
   ): Promise<PodcastScript> {
     logger.startSpinner("阶段 2.4/4：LLM 正在生成最终播客脚本...");
 
@@ -560,7 +641,9 @@ export class LLMPipeline {
         options.cacheMaxAge,
       );
       if (cached) {
-        logger.succeedSpinner(`脚本阶段命中缓存，共 ${cached.segments.length} 个片段`);
+        logger.succeedSpinner(
+          `脚本阶段命中缓存，共 ${cached.segments.length} 个片段`,
+        );
         return cached;
       }
 
@@ -573,14 +656,29 @@ export class LLMPipeline {
             temperature: 0.55,
             maxTokens: 4000,
           }),
-        { retries: attempts - 1, shouldRetry: (error) => this.isRetriableLLMError(error) },
+        {
+          retries: attempts - 1,
+          shouldRetry: (error) => this.isRetriableLLMError(error),
+          minTimeout: 2000,        // 首次重试等待2秒
+          maxTimeout: 30000,       // 最大等待30秒
+          factor: 2,               // 指数因子（2s → 4s → 8s → 16s → 30s）
+          randomize: true,         // 添加随机抖动，避免雷鸣群效应
+          onFailedAttempt: (error) => {
+            logger.warn(
+              `脚本生成失败（第 ${error.attemptNumber}/${attempts} 次尝试），` +
+              `${error.retriesLeft} 次重试剩余，等待 ${Math.round(error.computedDelay / 1000)}s 后重试...`
+            );
+          },
+        },
       );
 
       this.validateScript(script);
       this.validateScriptQuality(script, summary, grouped);
       const result = this.attachCacheToStage("script", script, cacheKey);
       await this.persistStageResult("script", options.path, result);
-      logger.succeedSpinner(`脚本生成完成，共 ${result.segments.length} 个片段`);
+      logger.succeedSpinner(
+        `脚本生成完成，共 ${result.segments.length} 个片段`,
+      );
       return result;
     } catch (error) {
       logger.failSpinner("脚本生成失败");
@@ -588,7 +686,9 @@ export class LLMPipeline {
     }
   }
 
-  private async tryReadStageCache<T extends { metadata?: { cache?: StageCacheMetadata } }>(
+  private async tryReadStageCache<
+    T extends { metadata?: { cache?: StageCacheMetadata } },
+  >(
     stage: PipelineStageName,
     path: string | undefined,
     cacheKey: string,
@@ -606,7 +706,8 @@ export class LLMPipeline {
       validate(cached);
 
       // 对于 summary 和 grouped 阶段，跳过 cacheKey 检查
-      const skipKeyCheck = stage === "summary" || stage === "grouped";
+      const skipKeyCheck =
+        stage === "summary" || stage === "grouped" || stage === "structure";
 
       if (!skipKeyCheck && cached.metadata?.cache?.key !== cacheKey) {
         return null;
@@ -614,9 +715,12 @@ export class LLMPipeline {
 
       const savedAt = cached.metadata?.cache?.savedAt;
       if (savedAt) {
-        const ageInDays = (Date.now() - new Date(savedAt).getTime()) / (1000 * 60 * 60 * 24);
+        const ageInDays =
+          (Date.now() - new Date(savedAt).getTime()) / (1000 * 60 * 60 * 24);
         if (ageInDays > cacheMaxAge) {
-          logger.warn(`${STAGE_LABELS[stage]}缓存已过期（${ageInDays.toFixed(1)} 天 > ${cacheMaxAge} 天），将重新生成`);
+          logger.warn(
+            `${STAGE_LABELS[stage]}缓存已过期（${ageInDays.toFixed(1)} 天 > ${cacheMaxAge} 天），将重新生成`,
+          );
           return null;
         }
       }
@@ -624,7 +728,9 @@ export class LLMPipeline {
       logger.info(`${STAGE_LABELS[stage]}阶段已复用缓存: ${path}`);
       return cached;
     } catch (error: any) {
-      logger.warn(`${STAGE_LABELS[stage]}缓存不可用，将重新生成: ${error.message}`);
+      logger.warn(
+        `${STAGE_LABELS[stage]}缓存不可用，将重新生成: ${error.message}`,
+      );
       return null;
     }
   }
@@ -661,7 +767,10 @@ export class LLMPipeline {
     };
   }
 
-  private createCacheKey(stage: PipelineStageName, payload: Record<string, unknown>): string {
+  private createCacheKey(
+    stage: PipelineStageName,
+    payload: Record<string, unknown>,
+  ): string {
     return createHash("sha256")
       .update(JSON.stringify({ stage, payload }))
       .digest("hex");
@@ -712,7 +821,8 @@ export class LLMPipeline {
       ].includes(code);
     }
 
-    const message = typeof anyError?.message === "string" ? anyError.message : "";
+    const message =
+      typeof anyError?.message === "string" ? anyError.message : "";
     if (message.includes("Internal Server Error")) {
       return true;
     }
@@ -726,7 +836,9 @@ export class LLMPipeline {
     return false;
   }
 
-  private expandForcedStages(stages: PipelineStageName[]): Set<PipelineStageName> {
+  private expandForcedStages(
+    stages: PipelineStageName[],
+  ): Set<PipelineStageName> {
     const expanded = new Set<PipelineStageName>();
 
     for (const stage of stages) {
@@ -761,8 +873,14 @@ export class LLMPipeline {
         headline: draft?.headline?.trim() || item.title,
         summary: draft?.summary?.trim() || item.summary,
         userImpact: draft?.userImpact?.trim() || item.summary,
-        technicalHighlights: this.ensureStringArray(draft?.technicalHighlights, item.keywords),
-        keywords: this.ensureStringArray(draft?.keywords, item.keywords).slice(0, 6),
+        technicalHighlights: this.ensureStringArray(
+          draft?.technicalHighlights,
+          item.keywords,
+        ),
+        keywords: this.ensureStringArray(draft?.keywords, item.keywords).slice(
+          0,
+          6,
+        ),
         category: draft?.category || item.category,
         changeType: draft?.changeType || item.changeType,
         breakingChange: draft?.breakingChange ?? item.breakingChange,
@@ -780,30 +898,45 @@ export class LLMPipeline {
       .map((group, index) => ({
         id: group.id || `topic-${index + 1}`,
         title: group.title?.trim() || `主题 ${index + 1}`,
-        theme: group.theme?.trim() || group.title?.trim() || `主题 ${index + 1}`,
-        rationale: group.rationale?.trim() || "围绕相近的用户价值与技术背景组织。",
+        theme:
+          group.theme?.trim() || group.title?.trim() || `主题 ${index + 1}`,
+        rationale:
+          group.rationale?.trim() || "围绕相近的用户价值与技术背景组织。",
         priorityScore: group.priorityScore ?? 60,
         itemIds: (group.itemIds || []).filter((id) => knownIds.has(id)),
         highlights: this.ensureStringArray(group.highlights, []),
-        narrativeGoal: group.narrativeGoal?.trim() || "解释本次版本中的一组相关变化。",
+        narrativeGoal:
+          group.narrativeGoal?.trim() || "解释本次版本中的一组相关变化。",
       }))
       .filter((group) => group.itemIds.length > 0);
 
     // 检查覆盖率
-    const coveredItemIds = new Set(normalized.flatMap(g => g.itemIds));
-    const uncoveredItems = summary.items.filter(item => !coveredItemIds.has(item.id));
+    const coveredItemIds = new Set(normalized.flatMap((g) => g.itemIds));
+    const uncoveredItems = summary.items.filter(
+      (item) => !coveredItemIds.has(item.id),
+    );
     const coverageRate = coveredItemIds.size / summary.items.length;
 
-    logger.info(`📊 分组覆盖率: ${(coverageRate * 100).toFixed(1)}% (${coveredItemIds.size}/${summary.items.length})`);
+    logger.info(
+      `📊 分组覆盖率: ${(coverageRate * 100).toFixed(1)}% (${coveredItemIds.size}/${summary.items.length})`,
+    );
 
     // 如果有未覆盖的条目，自动创建补充分组
     if (uncoveredItems.length > 0) {
-      logger.info(`⚠️  ${uncoveredItems.length} 个条目未被包含，自动创建补充分组`);
-      const supplementGroups = this.createSupplementGroups(uncoveredItems, normalized.length);
+      logger.info(
+        `⚠️  ${uncoveredItems.length} 个条目未被包含，自动创建补充分组`,
+      );
+      const supplementGroups = this.createSupplementGroups(
+        uncoveredItems,
+        normalized.length,
+      );
       normalized.push(...supplementGroups);
 
-      const finalCoverageRate = (coveredItemIds.size + uncoveredItems.length) / summary.items.length;
-      logger.info(`✅ 补充后覆盖率: ${(finalCoverageRate * 100).toFixed(1)}% (${coveredItemIds.size + uncoveredItems.length}/${summary.items.length})`);
+      const finalCoverageRate =
+        (coveredItemIds.size + uncoveredItems.length) / summary.items.length;
+      logger.info(
+        `✅ 补充后覆盖率: ${(finalCoverageRate * 100).toFixed(1)}% (${coveredItemIds.size + uncoveredItems.length}/${summary.items.length})`,
+      );
     }
 
     if (normalized.length > 0) {
@@ -837,19 +970,22 @@ export class LLMPipeline {
       const chunkSize = 20;
       for (let i = 0; i < items.length; i += chunkSize) {
         const chunk = items.slice(i, i + chunkSize);
-        const maxPriority = Math.max(...chunk.map(item => item.priorityScore));
-        const hasBreaking = chunk.some(item => item.breakingChange);
+        const maxPriority = Math.max(
+          ...chunk.map((item) => item.priorityScore),
+        );
+        const hasBreaking = chunk.some((item) => item.breakingChange);
 
         supplementGroups.push({
           id: `topic-supplement-${groupIndex}`,
-          title: chunk.length === items.length
-            ? `${category} 其他更新`
-            : `${category} 其他更新 (${Math.floor(i / chunkSize) + 1})`,
+          title:
+            chunk.length === items.length
+              ? `${category} 其他更新`
+              : `${category} 其他更新 (${Math.floor(i / chunkSize) + 1})`,
           theme: `${category} 方向的补充变更`,
           rationale: "自动补充分组，包含未被 LLM 归类的条目。",
           priorityScore: maxPriority,
-          itemIds: chunk.map(item => item.id),
-          highlights: chunk.slice(0, 3).map(item => item.headline),
+          itemIds: chunk.map((item) => item.id),
+          highlights: chunk.slice(0, 3).map((item) => item.headline),
           narrativeGoal: hasBreaking
             ? "补充说明该领域的其他重要变更，包含破坏性更新。"
             : "补充说明该领域的其他变更。",
@@ -890,20 +1026,26 @@ export class LLMPipeline {
     structure: NarrativeStructureStageResult,
   ): NarrativeStructureStageResult {
     const knownIds = new Set(grouped.groups.flatMap((group) => group.itemIds));
-    const normalizedSegments = (structure.segments || []).map((segment, index) => ({
-      id: segment.id || `segment-${index + 1}`,
-      type: segment.type,
-      speaker: segment.speaker,
-      topicId: segment.topicId,
-      title: segment.title?.trim() || `段落 ${index + 1}`,
-      objective: segment.objective?.trim() || "解释本段要讲的核心信息。",
-      itemIds: (segment.itemIds || []).filter((id) => knownIds.has(id)),
-      keyPoints: this.ensureStringArray(segment.keyPoints, []),
-      emphasis: this.ensureStringArray(segment.emphasis, []),
-    }));
+    const normalizedSegments = (structure.segments || []).map(
+      (segment, index) => ({
+        id: segment.id || `segment-${index + 1}`,
+        type: segment.type,
+        speaker: segment.speaker,
+        topicId: segment.topicId,
+        title: segment.title?.trim() || `段落 ${index + 1}`,
+        objective: segment.objective?.trim() || "解释本段要讲的核心信息。",
+        itemIds: (segment.itemIds || []).filter((id) => knownIds.has(id)),
+        keyPoints: this.ensureStringArray(segment.keyPoints, []),
+        emphasis: this.ensureStringArray(segment.emphasis, []),
+      }),
+    );
 
-    const hasIntro = normalizedSegments.some((segment) => segment.type === "intro");
-    const hasOutro = normalizedSegments.some((segment) => segment.type === "outro");
+    const hasIntro = normalizedSegments.some(
+      (segment) => segment.type === "intro",
+    );
+    const hasOutro = normalizedSegments.some(
+      (segment) => segment.type === "outro",
+    );
 
     const fallback = this.buildFallbackStructure(grouped);
     const segments =
@@ -913,7 +1055,8 @@ export class LLMPipeline {
 
     return {
       metadata: {
-        repository: structure.metadata?.repository || grouped.metadata.repository,
+        repository:
+          structure.metadata?.repository || grouped.metadata.repository,
         version: structure.metadata?.version || grouped.metadata.version,
         generatedAt: new Date().toISOString(),
         segmentCount: segments.length,
@@ -992,7 +1135,8 @@ export class LLMPipeline {
   private ensureStringArray(value: unknown, fallback: string[]): string[] {
     if (Array.isArray(value)) {
       return value.filter(
-        (item): item is string => typeof item === "string" && item.trim().length > 0,
+        (item): item is string =>
+          typeof item === "string" && item.trim().length > 0,
       );
     }
 
@@ -1013,7 +1157,12 @@ export class LLMPipeline {
     }
 
     for (const segment of script.segments) {
-      if (!segment.type || !segment.speaker || !segment.text || !segment.timing) {
+      if (
+        !segment.type ||
+        !segment.speaker ||
+        !segment.text ||
+        !segment.timing
+      ) {
         throw new Error("脚本格式不正确：segment 缺少必需字段");
       }
     }
@@ -1048,14 +1197,19 @@ export class LLMPipeline {
 
     const unreferencedCount = allItemIds.size - referencedItemIds.size;
     if (unreferencedCount > 5) {
-      logger.warn(`质量警告：有 ${unreferencedCount} 条变更未在脚本中引用（允许 5 条以内）`);
+      logger.warn(
+        `质量警告：有 ${unreferencedCount} 条变更未在脚本中引用（允许 5 条以内）`,
+      );
     }
 
     const breakingItems = summary.items.filter((item) => item.breakingChange);
-    const breakingMentioned = breakingItems.filter((item) => referencedItemIds.has(item.id));
-    const breakingCoverage = breakingItems.length > 0
-      ? (breakingMentioned.length / breakingItems.length) * 100
-      : 100;
+    const breakingMentioned = breakingItems.filter((item) =>
+      referencedItemIds.has(item.id),
+    );
+    const breakingCoverage =
+      breakingItems.length > 0
+        ? (breakingMentioned.length / breakingItems.length) * 100
+        : 100;
 
     if (breakingCoverage < 80) {
       logger.warn(
@@ -1065,7 +1219,9 @@ export class LLMPipeline {
 
     const hasIntro = script.segments.some((seg) => seg.type === "intro");
     const hasOutro = script.segments.some((seg) => seg.type === "outro");
-    const hasTopics = script.segments.some((seg) => seg.type === "topic" || seg.type === "qa");
+    const hasTopics = script.segments.some(
+      (seg) => seg.type === "topic" || seg.type === "qa",
+    );
 
     if (!hasIntro || !hasOutro || !hasTopics) {
       logger.warn("质量警告：脚本结构不完整（缺少 intro/topics/outro）");
