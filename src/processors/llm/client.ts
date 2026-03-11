@@ -1,17 +1,75 @@
 // LLM API 客户端
 
-import OpenAI from 'openai';
+import axios, { AxiosError } from 'axios';
 
 export class LLMClient {
-  private client: OpenAI;
+  private apiKey: string;
+  private baseUrl: string;
+  private timeout: number;
+  private maxRetries: number;
 
   constructor(apiKey: string, baseUrl?: string) {
-    this.client = new OpenAI({
-      apiKey,
-      ...(baseUrl && { baseURL: baseUrl }),
-      timeout: 300000,      // 5分钟超时
-      maxRetries: 2,        // SDK 内置重试2次
-    });
+    this.apiKey = apiKey;
+    this.baseUrl = baseUrl || 'https://api.openai.com/v1';
+    this.timeout = 300000;  // 5分钟
+    this.maxRetries = 2;
+  }
+
+  private async makeRequest(data: any, timeout?: number): Promise<any> {
+    const url = `${this.baseUrl}/chat/completions`;
+
+    let lastError: any;
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      try {
+        const response = await axios.post(url, data, {
+          headers: {
+            'Authorization': `Bearer ${this.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          timeout: timeout || this.timeout,
+        });
+        return response.data;
+      } catch (error) {
+        lastError = error;
+        if (attempt < this.maxRetries && this.isRetryableError(error)) {
+          await this.delay(1000 * Math.pow(2, attempt)); // 指数退避
+          continue;
+        }
+        throw this.handleError(error);
+      }
+    }
+    throw this.handleError(lastError);
+  }
+
+  private isRetryableError(error: any): boolean {
+    if (axios.isAxiosError(error)) {
+      const status = error.response?.status;
+      if (status && [429, 500, 502, 503, 504].includes(status)) {
+        return true;
+      }
+      const code = error.code;
+      if (code && ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ENOTFOUND'].includes(code)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private handleError(error: any): Error {
+    if (axios.isAxiosError(error)) {
+      if (error.response) {
+        const message = error.response.data?.error?.message || error.response.data?.message || error.message;
+        const details = JSON.stringify(error.response.data);
+        return new Error(`OpenAI API Error (${error.response.status}): ${message}\nDetails: ${details}`);
+      } else if (error.request) {
+        return new Error(`Network Error: ${error.message}`);
+      }
+    }
+    return error;
+  }
+
+  private delay(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms));
   }
 
   async chat(messages: { role: string; content: string }[], options?: {
@@ -20,14 +78,14 @@ export class LLMClient {
     maxTokens?: number;
     timeout?: number;  // 支持动态超时配置
   }): Promise<string> {
-    const response = await this.client.chat.completions.create({
+    const data = {
       model: options?.model || 'gpt-4-turbo-preview',
-      messages: messages as any,
+      messages: messages,
       temperature: options?.temperature || 0.7,
       max_tokens: options?.maxTokens || 4000,
-      timeout: options?.timeout || 300000,  // 默认 5 分钟
-    } as any);
+    };
 
+    const response = await this.makeRequest(data, options?.timeout);
     return response.choices[0]?.message?.content || '';
   }
 
