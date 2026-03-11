@@ -373,17 +373,31 @@ export class LLMPipeline {
     logger.startSpinner("阶段 2.2/4：LLM 正在做主题分组...");
 
     try {
+      // 精简输入数据，移除 rawContent 等占用空间大但对分组无用的字段
+      const simplifiedItems = summary.items.map(item => ({
+        id: item.id,
+        headline: item.headline,
+        summary: item.summary,
+        userImpact: item.userImpact,
+        technicalHighlights: item.technicalHighlights,
+        keywords: item.keywords,
+        category: item.category,
+        changeType: item.changeType,
+        breakingChange: item.breakingChange,
+        priorityScore: item.priorityScore,
+      }));
+
       const prompt = buildGroupingPrompt(
         input.metadata.repository,
         input.metadata.version,
-        summary.items,
+        simplifiedItems as SummaryStageItem[],
       );
       const cacheKey = this.createCacheKey("grouped", {
         prompt,
         systemPrompt: GROUPING_SYSTEM_PROMPT,
         model: this.model,
         temperature: 0.25,
-        maxTokens: 2500,
+        maxTokens: 32000,
       });
 
       const cached = await this.tryReadStageCache<GroupedStageResult>(
@@ -411,18 +425,26 @@ export class LLMPipeline {
             systemPrompt: GROUPING_SYSTEM_PROMPT,
             model: this.model,
             temperature: 0.25,
-            maxTokens: 2500,
+            maxTokens: 32000,
           }),
         { retries: attempts - 1, shouldRetry: (error) => this.isRetriableLLMError(error) },
       );
 
       const groups = this.normalizeGroups(summary, response.groups || []);
+
+      // 计算覆盖率统计
+      const coveredItemIds = new Set(groups.flatMap(g => g.itemIds));
+      const coverageRate = coveredItemIds.size / summary.items.length;
+
       const result = this.attachCacheToStage("grouped", {
         metadata: {
           repository: input.metadata.repository,
           version: input.metadata.version,
           generatedAt: new Date().toISOString(),
           totalGroups: groups.length,
+          totalItems: summary.items.length,
+          coveredItems: coveredItemIds.size,
+          coverageRate: Math.round(coverageRate * 1000) / 1000, // 保留 3 位小数
         },
         groups,
       }, cacheKey);
@@ -764,11 +786,76 @@ export class LLMPipeline {
       }))
       .filter((group) => group.itemIds.length > 0);
 
+    // 检查覆盖率
+    const coveredItemIds = new Set(normalized.flatMap(g => g.itemIds));
+    const uncoveredItems = summary.items.filter(item => !coveredItemIds.has(item.id));
+    const coverageRate = coveredItemIds.size / summary.items.length;
+
+    logger.info(`📊 分组覆盖率: ${(coverageRate * 100).toFixed(1)}% (${coveredItemIds.size}/${summary.items.length})`);
+
+    // 如果有未覆盖的条目，自动创建补充分组
+    if (uncoveredItems.length > 0) {
+      logger.info(`⚠️  ${uncoveredItems.length} 个条目未被包含，自动创建补充分组`);
+      const supplementGroups = this.createSupplementGroups(uncoveredItems, normalized.length);
+      normalized.push(...supplementGroups);
+
+      const finalCoverageRate = (coveredItemIds.size + uncoveredItems.length) / summary.items.length;
+      logger.info(`✅ 补充后覆盖率: ${(finalCoverageRate * 100).toFixed(1)}% (${coveredItemIds.size + uncoveredItems.length}/${summary.items.length})`);
+    }
+
     if (normalized.length > 0) {
       return normalized.sort((a, b) => b.priorityScore - a.priorityScore);
     }
 
     return this.buildFallbackGroups(summary);
+  }
+
+  private createSupplementGroups(
+    uncoveredItems: SummaryStageItem[],
+    existingGroupCount: number,
+  ): TopicGroup[] {
+    // 按 category 分组
+    const byCategory = new Map<string, SummaryStageItem[]>();
+    for (const item of uncoveredItems) {
+      const current = byCategory.get(item.category) || [];
+      current.push(item);
+      byCategory.set(item.category, current);
+    }
+
+    // 为每个 category 创建补充分组
+    const supplementGroups: TopicGroup[] = [];
+    let groupIndex = existingGroupCount + 1;
+
+    for (const [category, items] of byCategory.entries()) {
+      // 按优先级排序
+      items.sort((a, b) => b.priorityScore - a.priorityScore);
+
+      // 如果条目太多，分成多个组（每组最多 20 个）
+      const chunkSize = 20;
+      for (let i = 0; i < items.length; i += chunkSize) {
+        const chunk = items.slice(i, i + chunkSize);
+        const maxPriority = Math.max(...chunk.map(item => item.priorityScore));
+        const hasBreaking = chunk.some(item => item.breakingChange);
+
+        supplementGroups.push({
+          id: `topic-supplement-${groupIndex}`,
+          title: chunk.length === items.length
+            ? `${category} 其他更新`
+            : `${category} 其他更新 (${Math.floor(i / chunkSize) + 1})`,
+          theme: `${category} 方向的补充变更`,
+          rationale: "自动补充分组，包含未被 LLM 归类的条目。",
+          priorityScore: maxPriority,
+          itemIds: chunk.map(item => item.id),
+          highlights: chunk.slice(0, 3).map(item => item.headline),
+          narrativeGoal: hasBreaking
+            ? "补充说明该领域的其他重要变更，包含破坏性更新。"
+            : "补充说明该领域的其他变更。",
+        });
+        groupIndex++;
+      }
+    }
+
+    return supplementGroups.sort((a, b) => b.priorityScore - a.priorityScore);
   }
 
   private buildFallbackGroups(summary: SummaryStageResult): TopicGroup[] {
@@ -780,8 +867,8 @@ export class LLMPipeline {
       byCategory.set(item.category, current);
     }
 
+    // 移除 .slice(0, 5) 限制，包含所有分类
     return Array.from(byCategory.entries())
-      .slice(0, 5)
       .map(([category, items], index) => ({
         id: `topic-${index + 1}`,
         title: `${category} 更新`,

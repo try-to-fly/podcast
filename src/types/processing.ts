@@ -136,6 +136,9 @@ export interface GroupedStageResult {
     version: string;
     generatedAt: string;
     totalGroups: number;
+    totalItems?: number;
+    coveredItems?: number;
+    coverageRate?: number;
     cache?: StageCacheMetadata;
   };
   groups: TopicGroup[];
