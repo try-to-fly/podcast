@@ -1,0 +1,126 @@
+[
+  {
+    "name": "zh-CN-XiaoxiaoNeural",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-YunxiNeural",
+    "gender": "Male"
+  },
+  {
+    "name": "zh-CN-YunjianNeural",
+    "gender": "Male"
+  },
+  {
+    "name": "zh-CN-XiaoyiNeural",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-YunyangNeural",
+    "gender": "Male"
+  },
+  {
+    "name": "zh-CN-XiaochenNeural",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-XiaochenMultilingualNeural4",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-XiaohanNeural",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-XiaomengNeural",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-XiaomoNeural",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-XiaoqiuNeural",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-XiaorouNeural",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-XiaoruiNeural",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-XiaoshuangNeural",
+    "gender": "Female, Child"
+  },
+  {
+    "name": "zh-CN-XiaoshuangMultilingualNeural4",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-XiaoxiaoDialectsNeural",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-XiaoxiaoMultilingualNeural4",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-XiaoyanNeural",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-XiaoyouNeural",
+    "gender": "Female, Child"
+  },
+  {
+    "name": "zh-CN-XiaoyouMultilingualNeural4",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-XiaoyuMultilingualNeural4",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-XiaozhenNeural",
+    "gender": "Female"
+  },
+  {
+    "name": "zh-CN-YunfanMultilingualNeural4",
+    "gender": "Male"
+  },
+  {
+    "name": "zh-CN-YunfengNeural",
+    "gender": "Male"
+  },
+  {
+    "name": "zh-CN-YunhaoNeural",
+    "gender": "Male"
+  },
+  {
+    "name": "zh-CN-YunjieNeural",
+    "gender": "Male"
+  },
+  {
+    "name": "zh-CN-YunxiaNeural",
+    "gender": "Male"
+  },
+  {
+    "name": "zh-CN-YunxiaoMultilingualNeural4",
+    "gender": "Male"
+  },
+  {
+    "name": "zh-CN-YunyeNeural",
+    "gender": "Male"
+  },
+  {
+    "name": "zh-CN-YunyiMultilingualNeural4",
+    "gender": "Male"
+  },
+  {
+    "name": "zh-CN-YunzeNeural",
+    "gender": "Male"
+  }
+]

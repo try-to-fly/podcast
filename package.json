@@ -9,7 +9,9 @@
   "scripts": {
     "dev": "tsx src/cli/index.ts",
     "build": "tsc",
-    "test": "vitest"
+    "test": "vitest",
+    "test-voices": "tsx scripts/test-voices-filtered.ts",
+    "test-all-voices": "tsx scripts/test-voices.ts"
   },
   "keywords": [
     "podcast",
