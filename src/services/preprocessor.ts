@@ -11,6 +11,7 @@ import {
   PreprocessedReleaseItem,
 } from "../types/processing.js";
 import { getRepoSlug } from "../utils/release-paths.js";
+import { LLMFilterService } from "./llm-filter.js";
 
 interface ParsedReleaseNoteItem extends ReleaseItem {
   section: "changes" | "breaking" | "fixes" | "unknown";
@@ -19,9 +20,6 @@ interface ParsedReleaseNoteItem extends ReleaseItem {
   relatedNumbers: number[];
 }
 
-const BOT_AUTHOR_PATTERN = /bot$|\[bot\]|^renovate|^dependabot|barnacle/i;
-const LOW_SIGNAL_PATTERN =
-  /\b(chore\(deps\)|dependenc|\.github\/workflows|ci\b|workflow|test(?:s|ing)?\b|typo|spell|lint|format|prettier|eslint|build config|vite config|webpack config|docs only)\b/i;
 const FEATURE_PATTERN = /\b(feat|feature|add|introduce|support|enable|allow|new)\b/i;
 const BUGFIX_PATTERN = /\b(fix|bug|regression|resolve|prevent|correct|repair)\b/i;
 const REFACTOR_PATTERN = /\b(refactor|cleanup|reorganize|rename|dedupe|simplify)\b/i;
@@ -56,7 +54,9 @@ const STOPWORDS = new Set([
 ]);
 
 export class ReleasePreprocessor {
-  process(input: RawReleaseData): PreprocessedReleaseData {
+  constructor(private readonly llmFilter?: LLMFilterService) {}
+
+  async process(input: RawReleaseData): Promise<PreprocessedReleaseData> {
     const releaseItems = this.collectReleaseItems(input);
     const releaseItemsByNumber = this.indexReleaseItemsByNumber(releaseItems);
 
@@ -77,7 +77,7 @@ export class ReleasePreprocessor {
     }
 
     const filteredOut: FilteredReleaseItem[] = [];
-    const uniqueCandidates = this.filterAndDeduplicate(candidates, filteredOut);
+    const uniqueCandidates = await this.filterAndDeduplicate(candidates, filteredOut);
 
     uniqueCandidates.sort((a, b) => b.priorityScore - a.priorityScore);
 
@@ -101,24 +101,28 @@ export class ReleasePreprocessor {
     };
   }
 
-  private filterAndDeduplicate(
+  private async filterAndDeduplicate(
     candidates: PreprocessedReleaseItem[],
     filteredOut: FilteredReleaseItem[],
-  ): PreprocessedReleaseItem[] {
-    const supersededNumbers = this.findSupersededNumbers(candidates);
-    const issuesCoveredByPR = this.findIssuesCoveredByPR(candidates);
+  ): Promise<PreprocessedReleaseItem[]> {
+    if (!this.llmFilter) {
+      throw new Error('LLM 过滤服务未初始化，请提供 LLM API 配置');
+    }
+
     const seenTitles = new Map<string, PreprocessedReleaseItem>();
     const kept: PreprocessedReleaseItem[] = [];
 
     const sorted = [...candidates].sort((a, b) => b.priorityScore - a.priorityScore);
 
+    const llmEvaluations = await this.llmFilter.evaluateCandidates(sorted);
+
     for (const candidate of sorted) {
-      const filterReason = this.getFilterReason(
-        candidate,
-        supersededNumbers,
-        issuesCoveredByPR,
-        seenTitles,
-      );
+      const llmEval = llmEvaluations.get(candidate.id);
+      if (llmEval) {
+        candidate.llmFilterScore = llmEval.score;
+      }
+
+      const filterReason = this.getFilterReason(candidate, seenTitles, llmEval);
 
       if (filterReason) {
         filteredOut.push({
@@ -127,6 +131,7 @@ export class ReleasePreprocessor {
           number: candidate.number,
           title: candidate.title,
           reason: filterReason,
+          llmScore: llmEval?.score,
         });
         continue;
       }
@@ -141,32 +146,15 @@ export class ReleasePreprocessor {
 
   private getFilterReason(
     candidate: PreprocessedReleaseItem,
-    supersededNumbers: Set<number>,
-    issuesCoveredByPR: Set<number>,
     seenTitles: Map<string, PreprocessedReleaseItem>,
+    llmEval?: { score: number; keep: boolean; reason: string },
   ): string | null {
     if (!candidate.title.trim()) {
       return "标题为空";
     }
 
-    if (candidate.number && supersededNumbers.has(candidate.number)) {
-      return "已被更新的 PR 明确 supersede";
-    }
-
-    if (
-      candidate.sourceType === "issue" &&
-      candidate.number &&
-      issuesCoveredByPR.has(candidate.number)
-    ) {
-      return "对应问题已被关联 PR 覆盖";
-    }
-
-    if (BOT_AUTHOR_PATTERN.test(candidate.author)) {
-      return "机器人提交或自动化账号";
-    }
-
-    if (!candidate.breakingChange && this.isLowSignalCandidate(candidate)) {
-      return "低信号工程性变更";
+    if (llmEval && !llmEval.keep) {
+      return `LLM 评估过滤: ${llmEval.reason}`;
     }
 
     const normalizedTitle = this.normalizeTitle(candidate.title);
@@ -175,35 +163,6 @@ export class ReleasePreprocessor {
     }
 
     return null;
-  }
-
-  private findSupersededNumbers(candidates: PreprocessedReleaseItem[]): Set<number> {
-    const superseded = new Set<number>();
-
-    for (const candidate of candidates) {
-      const text = `${candidate.title}\n${candidate.summary}\n${candidate.sourceReferences.releaseNoteText || ""}`;
-      const matches = text.matchAll(/supersedes\s+#(\d+)/gi);
-      for (const match of matches) {
-        superseded.add(Number(match[1]));
-      }
-    }
-
-    return superseded;
-  }
-
-  private findIssuesCoveredByPR(candidates: PreprocessedReleaseItem[]): Set<number> {
-    const issueNumbers = new Set<number>();
-
-    for (const candidate of candidates) {
-      if (candidate.sourceType !== "pr") {
-        continue;
-      }
-      for (const issueNumber of candidate.sourceReferences.relatedIssues) {
-        issueNumbers.add(issueNumber);
-      }
-    }
-
-    return issueNumbers;
   }
 
   private collectReleaseItems(input: RawReleaseData): ParsedReleaseNoteItem[] {
@@ -759,11 +718,6 @@ export class ReleasePreprocessor {
     }
 
     return Math.max(0, Math.min(100, score));
-  }
-
-  private isLowSignalCandidate(candidate: PreprocessedReleaseItem): boolean {
-    const corpus = `${candidate.title}\n${candidate.summary}\n${candidate.labels.join(" ")}`;
-    return LOW_SIGNAL_PATTERN.test(corpus) && candidate.priorityScore < 70;
   }
 
   private normalizeTitle(title: string): string {

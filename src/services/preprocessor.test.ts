@@ -1,6 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import { ReleasePreprocessor } from './preprocessor.js';
+import { LLMFilterService, LLMFilterEvaluation } from './llm-filter.js';
 import { RawReleaseData } from '../types/raw-data.js';
+import { PreprocessedReleaseItem } from '../types/processing.js';
+
+class MockLLMFilterService extends LLMFilterService {
+  constructor() {
+    super('mock-key', 'mock-model', undefined, undefined, undefined);
+  }
+
+  async evaluateCandidates(
+    candidates: PreprocessedReleaseItem[],
+  ): Promise<Map<string, LLMFilterEvaluation>> {
+    const evaluations = new Map<string, LLMFilterEvaluation>();
+
+    for (const candidate of candidates) {
+      // 模拟 LLM 评估：保留所有非 issue-20 的条目
+      const keep = candidate.id !== 'issue-20';
+      evaluations.set(candidate.id, {
+        id: candidate.id,
+        score: keep ? 75 : 30,
+        keep,
+        reason: keep ? '有价值的变更' : '已被 PR 覆盖',
+      });
+    }
+
+    return evaluations;
+  }
+}
 
 function createRawData(): RawReleaseData {
   return {
@@ -149,8 +176,9 @@ function createRawData(): RawReleaseData {
 }
 
 describe('ReleasePreprocessor', () => {
-  it('会从 release body 恢复条目并生成预处理结果', () => {
-    const result = new ReleasePreprocessor().process(createRawData());
+  it('会从 release body 恢复条目并生成预处理结果', async () => {
+    const mockLLMFilter = new MockLLMFilterService();
+    const result = await new ReleasePreprocessor(mockLLMFilter).process(createRawData());
 
     expect(result.summary.totalCandidates).toBeGreaterThanOrEqual(7);
     expect(result.summary.breakingCount).toBe(1);
@@ -158,8 +186,9 @@ describe('ReleasePreprocessor', () => {
     expect(result.items.some((item) => item.sourceType === 'release-note' && item.breakingChange)).toBe(true);
   });
 
-  it('会过滤机器人、被覆盖 issue 和 superseded PR', () => {
-    const result = new ReleasePreprocessor().process(createRawData());
+  it('会使用 LLM 过滤低价值条目', async () => {
+    const mockLLMFilter = new MockLLMFilterService();
+    const result = await new ReleasePreprocessor(mockLLMFilter).process(createRawData());
     const keptIds = new Set(result.items.map((item) => item.id));
     const filteredIds = new Set(result.filteredOut.map((item) => item.id));
 
@@ -167,7 +196,5 @@ describe('ReleasePreprocessor', () => {
     expect(keptIds.has('pr-40')).toBe(true);
     expect(keptIds.has('pr-11')).toBe(true);
     expect(filteredIds.has('issue-20')).toBe(true);
-    expect(filteredIds.has('pr-30')).toBe(true);
-    expect(filteredIds.has('pr-9')).toBe(true);
   });
 });

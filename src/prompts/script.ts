@@ -42,6 +42,14 @@ ${JSON.stringify({
 4. 对 breaking changes、高优先级主题要明确点出来。
 5. 每个 segment 的 text 控制在适合 TTS 播报的长度，避免过长长句。
 
+# 播客长度指导原则
+- 每个重要变更（priorityScore ≥ 75）至少讲解 30-60 秒
+- 每个一般变更（priorityScore 50-75）讲解 15-30 秒
+- 每个次要变更（priorityScore < 50）讲解 5-15 秒
+- 不要为了凑时长而重复或注水
+- 不要为了压缩时长而省略关键细节
+- 最终时长由内容自然决定，预计范围：3-15 分钟
+
 # 停顿规则
 - intro/outro 的段尾 pauseAfter 建议 600
 - topic 默认 pauseBefore 900, pauseAfter 700
@@ -54,7 +62,6 @@ ${JSON.stringify({
   "metadata": {
     "title": "${repository.split("/").pop() || repository} ${version} 更新解读",
     "description": "一句话说明本期重点",
-    "duration": 180,
     "generatedAt": "ISO 时间"
   },
   "segments": [

@@ -26,6 +26,7 @@ export interface FilteredReleaseItem {
   number?: number;
   title: string;
   reason: string;
+  llmScore?: number;
 }
 
 export interface PreprocessedReleaseItem {
@@ -42,6 +43,7 @@ export interface PreprocessedReleaseItem {
   keywords: string[];
   breakingChange: boolean;
   priorityScore: number;
+  llmFilterScore?: number;
   releaseSection: "changes" | "breaking" | "fixes" | "unknown";
   sourceReferences: {
     detailKey?: string;

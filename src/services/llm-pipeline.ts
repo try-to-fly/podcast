@@ -58,6 +58,10 @@ export interface LLMPipelineProcessOptions {
   useCache?: boolean;
   forceStages?: PipelineStageName[];
   /**
+   * 缓存最大有效期（天数，默认 7 天）。
+   */
+  cacheMaxAge?: number;
+  /**
    * LLM 请求并发数（仅摘要阶段有效，默认 3）。
    */
   concurrency?: number;
@@ -96,6 +100,7 @@ export class LLMPipeline {
 
     const useCache = options.useCache ?? true;
     const forceStages = this.expandForcedStages(options.forceStages || []);
+    const cacheMaxAge = options.cacheMaxAge ?? 7;
     const concurrency = options.concurrency ?? 3;
     const retries = options.retries ?? 3;
 
@@ -103,6 +108,7 @@ export class LLMPipeline {
       path: options.stagePaths?.summary,
       useCache,
       force: forceStages.has("summary"),
+      cacheMaxAge,
       concurrency,
       retries,
     });
@@ -110,18 +116,21 @@ export class LLMPipeline {
       path: options.stagePaths?.grouped,
       useCache,
       force: forceStages.has("grouped"),
+      cacheMaxAge,
       retries,
     });
     const structure = await this.runStructureStage(input, summary, grouped, {
       path: options.stagePaths?.structure,
       useCache,
       force: forceStages.has("structure"),
+      cacheMaxAge,
       retries,
     });
     const script = await this.runScriptStage(input, summary, grouped, structure, {
       path: options.stagePaths?.script,
       useCache,
       force: forceStages.has("script"),
+      cacheMaxAge,
       retries,
     });
 
@@ -139,6 +148,7 @@ export class LLMPipeline {
       path?: string;
       useCache: boolean;
       force: boolean;
+      cacheMaxAge: number;
       concurrency: number;
       retries: number;
     },
@@ -174,6 +184,7 @@ export class LLMPipeline {
         },
         options.useCache,
         options.force,
+        options.cacheMaxAge,
       );
 
       const expectedTotal = input.items.length;
@@ -357,7 +368,7 @@ export class LLMPipeline {
   private async runGroupingStage(
     input: PreprocessedReleaseData,
     summary: SummaryStageResult,
-    options: { path?: string; useCache: boolean; force: boolean; retries: number },
+    options: { path?: string; useCache: boolean; force: boolean; cacheMaxAge: number; retries: number },
   ): Promise<GroupedStageResult> {
     logger.startSpinner("阶段 2.2/4：LLM 正在做主题分组...");
 
@@ -386,6 +397,7 @@ export class LLMPipeline {
         },
         options.useCache,
         options.force,
+        options.cacheMaxAge,
       );
       if (cached) {
         logger.succeedSpinner(`主题分组命中缓存，共 ${cached.groups.length} 组`);
@@ -428,7 +440,7 @@ export class LLMPipeline {
     input: PreprocessedReleaseData,
     summary: SummaryStageResult,
     grouped: GroupedStageResult,
-    options: { path?: string; useCache: boolean; force: boolean; retries: number },
+    options: { path?: string; useCache: boolean; force: boolean; cacheMaxAge: number; retries: number },
   ): Promise<NarrativeStructureStageResult> {
     logger.startSpinner("阶段 2.3/4：LLM 正在设计叙事结构...");
 
@@ -458,6 +470,7 @@ export class LLMPipeline {
         },
         options.useCache,
         options.force,
+        options.cacheMaxAge,
       );
       if (cached) {
         logger.succeedSpinner(`叙事结构命中缓存，共 ${cached.segments.length} 个段落规划`);
@@ -495,7 +508,7 @@ export class LLMPipeline {
     summary: SummaryStageResult,
     grouped: GroupedStageResult,
     structure: NarrativeStructureStageResult,
-    options: { path?: string; useCache: boolean; force: boolean; retries: number },
+    options: { path?: string; useCache: boolean; force: boolean; cacheMaxAge: number; retries: number },
   ): Promise<PodcastScript> {
     logger.startSpinner("阶段 2.4/4：LLM 正在生成最终播客脚本...");
 
@@ -522,6 +535,7 @@ export class LLMPipeline {
         (value) => this.validateScript(value),
         options.useCache,
         options.force,
+        options.cacheMaxAge,
       );
       if (cached) {
         logger.succeedSpinner(`脚本阶段命中缓存，共 ${cached.segments.length} 个片段`);
@@ -541,6 +555,7 @@ export class LLMPipeline {
       );
 
       this.validateScript(script);
+      this.validateScriptQuality(script, summary, grouped);
       const result = this.attachCacheToStage("script", script, cacheKey);
       await this.persistStageResult("script", options.path, result);
       logger.succeedSpinner(`脚本生成完成，共 ${result.segments.length} 个片段`);
@@ -558,6 +573,7 @@ export class LLMPipeline {
     validate: (value: T) => void,
     useCache: boolean,
     force: boolean,
+    cacheMaxAge: number,
   ): Promise<T | null> {
     if (!useCache || force || !path || !(await fileExists(path))) {
       return null;
@@ -569,6 +585,15 @@ export class LLMPipeline {
 
       if (cached.metadata?.cache?.key !== cacheKey) {
         return null;
+      }
+
+      const savedAt = cached.metadata?.cache?.savedAt;
+      if (savedAt) {
+        const ageInDays = (Date.now() - new Date(savedAt).getTime()) / (1000 * 60 * 60 * 24);
+        if (ageInDays > cacheMaxAge) {
+          logger.warn(`${STAGE_LABELS[stage]}缓存已过期（${ageInDays.toFixed(1)} 天 > ${cacheMaxAge} 天），将重新生成`);
+          return null;
+        }
       }
 
       logger.info(`${STAGE_LABELS[stage]}阶段已复用缓存: ${path}`);
@@ -902,5 +927,62 @@ export class LLMPipeline {
         throw new Error("脚本格式不正确：segment 缺少必需字段");
       }
     }
+  }
+
+  private validateScriptQuality(
+    script: PodcastScript,
+    summary: SummaryStageResult,
+    grouped: GroupedStageResult,
+  ): void {
+    const allItemIds = new Set(summary.items.map((item) => item.id));
+    const referencedItemIds = new Set<string>();
+
+    for (const segment of script.segments) {
+      if (segment.metadata?.relatedPRs) {
+        for (const prNumber of segment.metadata.relatedPRs) {
+          const itemId = `pr-${prNumber}`;
+          if (allItemIds.has(itemId)) {
+            referencedItemIds.add(itemId);
+          }
+        }
+      }
+      if (segment.metadata?.relatedIssues) {
+        for (const issueNumber of segment.metadata.relatedIssues) {
+          const itemId = `issue-${issueNumber}`;
+          if (allItemIds.has(itemId)) {
+            referencedItemIds.add(itemId);
+          }
+        }
+      }
+    }
+
+    const unreferencedCount = allItemIds.size - referencedItemIds.size;
+    if (unreferencedCount > 5) {
+      logger.warn(`质量警告：有 ${unreferencedCount} 条变更未在脚本中引用（允许 5 条以内）`);
+    }
+
+    const breakingItems = summary.items.filter((item) => item.breakingChange);
+    const breakingMentioned = breakingItems.filter((item) => referencedItemIds.has(item.id));
+    const breakingCoverage = breakingItems.length > 0
+      ? (breakingMentioned.length / breakingItems.length) * 100
+      : 100;
+
+    if (breakingCoverage < 80) {
+      logger.warn(
+        `质量警告：breaking changes 覆盖率仅 ${breakingCoverage.toFixed(0)}%（${breakingMentioned.length}/${breakingItems.length}），建议至少 80%`,
+      );
+    }
+
+    const hasIntro = script.segments.some((seg) => seg.type === "intro");
+    const hasOutro = script.segments.some((seg) => seg.type === "outro");
+    const hasTopics = script.segments.some((seg) => seg.type === "topic" || seg.type === "qa");
+
+    if (!hasIntro || !hasOutro || !hasTopics) {
+      logger.warn("质量警告：脚本结构不完整（缺少 intro/topics/outro）");
+    }
+
+    logger.info(
+      `脚本质量检查：引用 ${referencedItemIds.size}/${allItemIds.size} 条变更，breaking changes 覆盖率 ${breakingCoverage.toFixed(0)}%`,
+    );
   }
 }

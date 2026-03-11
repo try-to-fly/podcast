@@ -7,6 +7,7 @@ import { appConfig } from '../config.js';
 import { GitHubReleaseFetcher } from '../../fetchers/github-release.js';
 import { LLMPipeline } from '../../services/llm-pipeline.js';
 import { ReleasePreprocessor } from '../../services/preprocessor.js';
+import { LLMFilterService } from '../../services/llm-filter.js';
 import { AudioComposer, AudioSegment } from '../../synthesizers/audio-composer.js';
 import { TTSClient } from '../../synthesizers/tts-client.js';
 import { PipelineStageName } from '../../types/processing.js';
@@ -49,8 +50,16 @@ export function createGenerateCommand(): Command {
         logger.success(`原始数据已保存: ${paths.raw}`);
 
         logger.info('\n[阶段2/4] 数据预处理');
-        const preprocessor = new ReleasePreprocessor();
-        const preprocessed = preprocessor.process(rawData);
+        const filterCacheDir = join(process.cwd(), 'data', 'cache', 'llm-filter');
+        const llmFilter = new LLMFilterService(
+          appConfig.getLLMApiKey(),
+          appConfig.getLLMModel(),
+          appConfig.getLLMBaseUrl(),
+          undefined,
+          filterCacheDir,
+        );
+        const preprocessor = new ReleasePreprocessor(llmFilter);
+        const preprocessed = await preprocessor.process(rawData);
         await writeJSON(paths.preprocessed, preprocessed);
         logger.success(`预处理数据已保存: ${paths.preprocessed}`);
 

@@ -5,6 +5,7 @@ import { dirname, join } from 'path';
 import { appConfig } from '../config.js';
 import { LLMPipeline } from '../../services/llm-pipeline.js';
 import { ReleasePreprocessor } from '../../services/preprocessor.js';
+import { LLMFilterService } from '../../services/llm-filter.js';
 import { RawReleaseData } from '../../types/raw-data.js';
 import { PipelineStageName, PreprocessedReleaseData } from '../../types/processing.js';
 import { fileExists, readJSON, writeJSON } from '../../utils/file-io.js';
@@ -30,8 +31,18 @@ export function createProcessCommand(): Command {
 
         logger.info(`开始预处理数据: ${inputPath}`);
         const rawData = await readJSON<RawReleaseData>(inputPath);
-        const preprocessor = new ReleasePreprocessor();
-        const preprocessed = preprocessor.process(rawData);
+
+        const filterCacheDir = join(process.cwd(), 'data', 'cache', 'llm-filter');
+        const llmFilter = new LLMFilterService(
+          appConfig.getLLMApiKey(),
+          appConfig.getLLMModel(),
+          appConfig.getLLMBaseUrl(),
+          undefined,
+          filterCacheDir,
+        );
+
+        const preprocessor = new ReleasePreprocessor(llmFilter);
+        const preprocessed = await preprocessor.process(rawData);
 
         await writeJSON(outputPath, preprocessed);
         logger.success(`预处理结果已保存到: ${outputPath}`);

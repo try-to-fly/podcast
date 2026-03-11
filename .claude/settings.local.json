@@ -3,7 +3,10 @@
     "allow": [
       "Bash(gh repo view:*)",
       "Bash(gh release list:*)",
-      "Bash(pnpm dev:*)"
+      "Bash(pnpm dev:*)",
+      "Bash(wc:*)",
+      "Bash(pnpm run build:*)",
+      "Bash(pnpm test:*)"
     ]
   }
 }
