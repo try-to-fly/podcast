@@ -623,6 +623,15 @@ export class LLMPipeline {
         grouped,
         structure,
       );
+
+      // 估算 token 使用量（粗略估算：1 token ≈ 4 字符）
+      const estimatedTokens = Math.ceil(prompt.length / 4);
+      logger.info(`预估输入 tokens: ${estimatedTokens.toLocaleString()}`);
+
+      if (estimatedTokens > 80000) {
+        logger.warn(`输入 tokens 较大 (${estimatedTokens.toLocaleString()})，可能需要较长处理时间`);
+      }
+
       const cacheKey = this.createCacheKey("script", {
         prompt,
         systemPrompt: SCRIPT_SYSTEM_PROMPT,
@@ -655,6 +664,7 @@ export class LLMPipeline {
             model: this.model,
             temperature: 0.55,
             maxTokens: 4000,
+            timeout: 600000,  // 脚本生成阶段使用 10 分钟超时
           }),
         {
           retries: attempts - 1,
@@ -664,9 +674,13 @@ export class LLMPipeline {
           factor: 2,               // 指数因子（2s → 4s → 8s → 16s → 30s）
           randomize: true,         // 添加随机抖动，避免雷鸣群效应
           onFailedAttempt: (error) => {
+            const delaySeconds = error.computedDelay && !isNaN(error.computedDelay)
+              ? Math.round(error.computedDelay / 1000)
+              : 0;
             logger.warn(
               `脚本生成失败（第 ${error.attemptNumber}/${attempts} 次尝试），` +
-              `${error.retriesLeft} 次重试剩余，等待 ${Math.round(error.computedDelay / 1000)}s 后重试...`
+              `${error.retriesLeft} 次重试剩余` +
+              (delaySeconds > 0 ? `，等待 ${delaySeconds}s 后重试...` : '...')
             );
           },
         },

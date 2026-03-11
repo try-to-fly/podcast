@@ -18,13 +18,15 @@ export class LLMClient {
     model?: string;
     temperature?: number;
     maxTokens?: number;
+    timeout?: number;  // 支持动态超时配置
   }): Promise<string> {
     const response = await this.client.chat.completions.create({
       model: options?.model || 'gpt-4-turbo-preview',
       messages: messages as any,
       temperature: options?.temperature || 0.7,
-      max_tokens: options?.maxTokens || 4000
-    });
+      max_tokens: options?.maxTokens || 4000,
+      timeout: options?.timeout || 300000,  // 默认 5 分钟
+    } as any);
 
     return response.choices[0]?.message?.content || '';
   }
@@ -34,6 +36,7 @@ export class LLMClient {
     model?: string;
     temperature?: number;
     maxTokens?: number;
+    timeout?: number;  // 支持动态超时配置
   }): Promise<T> {
     const response = await this.chat([
       {
@@ -44,7 +47,8 @@ export class LLMClient {
     ], {
       ...options,
       temperature: options?.temperature ?? 0.5,
-      maxTokens: options?.maxTokens
+      maxTokens: options?.maxTokens,
+      timeout: options?.timeout,  // 传递超时配置
     });
 
     return this.extractJSON<T>(response);

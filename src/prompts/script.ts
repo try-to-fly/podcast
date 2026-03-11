@@ -14,6 +14,29 @@ export function buildScriptPrompt(
   grouped: GroupedStageResult,
   structure: NarrativeStructureStageResult,
 ): string {
+  // 收集 Structure 中实际引用的所有条目 ID
+  const referencedIds = new Set<string>();
+  for (const segment of structure.segments) {
+    if (segment.itemIds) {
+      for (const itemId of segment.itemIds) {
+        referencedIds.add(itemId);
+      }
+    }
+  }
+
+  // 只保留被引用的 Summary 条目
+  const relevantSummaries = summaries.items.filter(item =>
+    referencedIds.has(item.id)
+  );
+
+  // 精简 Grouped 数据，移除冗余字段
+  const simplifiedGroups = grouped.groups.map(group => ({
+    title: group.title,
+    category: group.theme,  // 使用 theme 作为 category
+    priority: group.priorityScore,
+    itemIds: group.itemIds,  // 保留 ID 引用
+  }));
+
   return `
 请根据现有的摘要、主题分组和叙事结构，生成最终的播客脚本。
 
@@ -21,11 +44,11 @@ export function buildScriptPrompt(
 - 项目: ${repository}
 - 版本: ${version}
 
-# 摘要
-${JSON.stringify(summaries.items, null, 2)}
+# 相关摘要（仅包含结构中引用的 ${relevantSummaries.length} 条）
+${JSON.stringify(relevantSummaries, null, 2)}
 
-# 主题分组
-${JSON.stringify(grouped.groups, null, 2)}
+# 主题分组（精简版）
+${JSON.stringify(simplifiedGroups, null, 2)}
 
 # 叙事结构
 ${JSON.stringify({
