@@ -10,28 +10,77 @@ import { ReleasePreprocessor } from '../../services/preprocessor.js';
 import { LLMFilterService } from '../../services/llm-filter.js';
 import { AudioComposer, AudioSegment } from '../../synthesizers/audio-composer.js';
 import { TTSClient } from '../../synthesizers/tts-client.js';
-import { PipelineStageName } from '../../types/processing.js';
-import { writeJSON } from '../../utils/file-io.js';
+import { PreprocessedReleaseData, PipelineStageName } from '../../types/processing.js';
+import { RawReleaseData } from '../../types/raw-data.js';
+import { writeJSON, readJSON, fileExists } from '../../utils/file-io.js';
 import { logger } from '../../utils/logger.js';
-import { getReleaseFilePaths } from '../../utils/release-paths.js';
+import { getReleaseFilePaths, ReleaseFilePaths } from '../../utils/release-paths.js';
 import { getSegmentsForSynthesis } from '../../utils/script-synthesis.js';
 import { synthesizeWithDiskCache } from '../../utils/tts-disk-cache.js';
 
+// 检查并加载原始数据
+async function checkAndLoadRawData(paths: ReleaseFilePaths): Promise<RawReleaseData | null> {
+  if (await fileExists(paths.raw)) {
+    try {
+      const data = await readJSON<RawReleaseData>(paths.raw);
+      if (data && data.source && data.metadata && data.releaseNote) {
+        logger.info(`✓ 检测到已有原始数据: ${paths.raw}`);
+        return data;
+      }
+    } catch (error) {
+      logger.warn(`原始数据文件损坏，将重新采集`);
+    }
+  }
+  return null;
+}
+
+// 检查并加载预处理数据
+async function checkAndLoadPreprocessedData(paths: ReleaseFilePaths): Promise<PreprocessedReleaseData | null> {
+  if (await fileExists(paths.preprocessed)) {
+    try {
+      const data = await readJSON<PreprocessedReleaseData>(paths.preprocessed);
+      if (data && data.items && data.metadata) {
+        logger.info(`✓ 检测到已有预处理数据: ${paths.preprocessed}`);
+        return data;
+      }
+    } catch (error) {
+      logger.warn(`预处理数据文件损坏，将重新处理`);
+    }
+  }
+  return null;
+}
+
+// 检查音频文件是否存在
+async function checkAudioExists(paths: ReleaseFilePaths): Promise<boolean> {
+  return await fileExists(paths.audio);
+}
+
 export function createGenerateCommand(): Command {
   const cmd = new Command('generate');
-  cmd.description('一键生成播客（四阶段串联）');
+  cmd.description('一键生成播客（四阶段串联，支持智能断点续跑）');
 
   cmd
     .command('github-release <repo> <version>')
-    .description('从 GitHub Release 一键生成播客')
+    .description('从 GitHub Release 一键生成播客（自动跳过已完成步骤）')
     .option('--no-cache', '禁用 LLM 阶段缓存')
     .option('--force <stages>', '强制重跑指定阶段，支持 summary,grouped,structure,script')
     .option('--no-tts-cache', '禁用 TTS 片段缓存（不支持断点续跑）')
     .option('--force-tts', '忽略缓存并强制重新合成（覆盖缓存）')
+    .option('--skip-fetch', '跳过数据采集阶段（假设 raw.json 已存在）')
+    .option('--skip-preprocess', '跳过预处理阶段（假设 preprocessed.json 已存在）')
+    .option('--force-all', '强制重新执行所有阶段，忽略已有文件')
     .action(async (
       repo: string,
       version: string,
-      options: { cache: boolean; force?: string; ttsCache: boolean; forceTts?: boolean },
+      options: {
+        cache: boolean;
+        force?: string;
+        ttsCache: boolean;
+        forceTts?: boolean;
+        skipFetch?: boolean;
+        skipPreprocess?: boolean;
+        forceAll?: boolean;
+      },
     ) => {
       try {
         logger.info(`开始生成播客: ${repo} ${version}`);
@@ -43,25 +92,63 @@ export function createGenerateCommand(): Command {
 
         const paths = getReleaseFilePaths(repo, version);
 
+        // 阶段1: 数据采集（智能跳过）
         logger.info('\n[阶段1/4] 数据采集');
-        const fetcher = new GitHubReleaseFetcher();
-        const rawData = await fetcher.fetch(repo, version);
-        await writeJSON(paths.raw, rawData);
-        logger.success(`原始数据已保存: ${paths.raw}`);
+        let rawData = null;
 
+        if (options.forceAll || options.skipFetch) {
+          if (options.skipFetch) {
+            logger.info('使用 --skip-fetch 选项，尝试加载已有数据...');
+            rawData = await checkAndLoadRawData(paths);
+            if (!rawData) {
+              throw new Error('未找到原始数据文件，请先执行采集或移除 --skip-fetch 选项');
+            }
+          }
+        } else {
+          rawData = await checkAndLoadRawData(paths);
+        }
+
+        if (!rawData) {
+          const fetcher = new GitHubReleaseFetcher();
+          rawData = await fetcher.fetch(repo, version);
+          await writeJSON(paths.raw, rawData);
+          logger.success(`原始数据已保存: ${paths.raw}`);
+        } else {
+          logger.success('跳过采集，使用已有数据');
+        }
+
+        // 阶段2: 数据预处理（智能跳过）
         logger.info('\n[阶段2/4] 数据预处理');
-        const filterCacheDir = join(process.cwd(), 'data', 'cache', 'llm-filter');
-        const llmFilter = new LLMFilterService(
-          appConfig.getLLMApiKey(),
-          appConfig.getLLMModel(),
-          appConfig.getLLMBaseUrl(),
-          undefined,
-          filterCacheDir,
-        );
-        const preprocessor = new ReleasePreprocessor(llmFilter);
-        const preprocessed = await preprocessor.process(rawData);
-        await writeJSON(paths.preprocessed, preprocessed);
-        logger.success(`预处理数据已保存: ${paths.preprocessed}`);
+        let preprocessed = null;
+
+        if (options.forceAll || options.skipPreprocess) {
+          if (options.skipPreprocess) {
+            logger.info('使用 --skip-preprocess 选项，尝试加载已有数据...');
+            preprocessed = await checkAndLoadPreprocessedData(paths);
+            if (!preprocessed) {
+              throw new Error('未找到预处理数据文件，请先执行预处理或移除 --skip-preprocess 选项');
+            }
+          }
+        } else {
+          preprocessed = await checkAndLoadPreprocessedData(paths);
+        }
+
+        if (!preprocessed) {
+          const filterCacheDir = join(process.cwd(), 'data', 'cache', 'llm-filter');
+          const llmFilter = new LLMFilterService(
+            appConfig.getLLMApiKey(),
+            appConfig.getLLMModel(),
+            appConfig.getLLMBaseUrl(),
+            undefined,
+            filterCacheDir,
+          );
+          const preprocessor = new ReleasePreprocessor(llmFilter);
+          preprocessed = await preprocessor.process(rawData);
+          await writeJSON(paths.preprocessed, preprocessed);
+          logger.success(`预处理数据已保存: ${paths.preprocessed}`);
+        } else {
+          logger.success('跳过预处理，使用已有数据');
+        }
 
         logger.info('\n[阶段3/4] 多阶段 LLM 加工');
         const pipeline = new LLMPipeline(
@@ -81,7 +168,25 @@ export function createGenerateCommand(): Command {
         });
         logger.success(`播客脚本已保存: ${paths.script}`);
 
+        // 阶段4: TTS 转换（检查是否已存在）
         logger.info('\n[阶段4/4] TTS 转换');
+        const audioExists = await checkAudioExists(paths);
+
+        if (audioExists && !options.forceTts && !options.forceAll) {
+          logger.info(`✓ 检测到已有音频文件: ${paths.audio}`);
+          logger.info('如需重新合成，请使用 --force-tts 选项');
+          logger.success('\n✨ 播客已存在，跳过合成！');
+          logger.info('\n输出文件:');
+          logger.info(`  - 原始数据: ${paths.raw}`);
+          logger.info(`  - 预处理数据: ${paths.preprocessed}`);
+          logger.info(`  - 摘要: ${paths.summary}`);
+          logger.info(`  - 分组: ${paths.grouped}`);
+          logger.info(`  - 结构: ${paths.structure}`);
+          logger.info(`  - 播客脚本: ${paths.script}`);
+          logger.info(`  - 音频文件: ${paths.audio}`);
+          return;
+        }
+
         const composer = new AudioComposer();
         const hasFFmpeg = await composer.isFFmpegInstalled();
         if (!hasFFmpeg) {
