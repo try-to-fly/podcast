@@ -605,7 +605,10 @@ export class LLMPipeline {
       const cached = await readJSON<T>(path);
       validate(cached);
 
-      if (cached.metadata?.cache?.key !== cacheKey) {
+      // 对于 summary 和 grouped 阶段，跳过 cacheKey 检查
+      const skipKeyCheck = stage === "summary" || stage === "grouped";
+
+      if (!skipKeyCheck && cached.metadata?.cache?.key !== cacheKey) {
         return null;
       }
 
