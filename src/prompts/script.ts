@@ -24,10 +24,21 @@ export function buildScriptPrompt(
     }
   }
 
-  // 只保留被引用的 Summary 条目
-  const relevantSummaries = summaries.items.filter(item =>
-    referencedIds.has(item.id)
-  );
+  // 只保留被引用的 Summary 条目，并压缩内容
+  const relevantSummaries = summaries.items
+    .filter(item => referencedIds.has(item.id))
+    .map(item => {
+      // 使用 summary 字段（而非 content）
+      const summaryText = item.summary || "";
+      return {
+        id: item.id,
+        headline: item.headline,
+        // 截断过长的 summary，保留前 200 字符
+        summary: summaryText.length > 200
+          ? summaryText.substring(0, 200) + "..."
+          : summaryText,
+      };
+    });
 
   // 精简 Grouped 数据，移除冗余字段
   const simplifiedGroups = grouped.groups.map(group => ({
@@ -50,59 +61,33 @@ ${JSON.stringify(relevantSummaries, null, 2)}
 # 主题分组（精简版）
 ${JSON.stringify(simplifiedGroups, null, 2)}
 
-# 叙事结构
+# 叙事结构（精简版）
 ${JSON.stringify({
   storyArc: structure.storyArc,
   hook: structure.hook,
   closing: structure.closing,
-  segments: structure.segments,
+  segments: structure.segments.map(seg => ({
+    title: seg.title,
+    groupIds: seg.groupIds,
+    itemIds: seg.itemIds,
+    narrativeAngle: seg.narrativeAngle,
+  })),
 }, null, 2)}
 
 # 写作要求
-1. 全文使用自然、流畅、口语化的中文。
-2. 主持人负责提问和转场；嘉宾负责解释原因、影响和技术亮点。
-3. 不要逐条照念 PR 标题，要把信息组织成听众能理解的叙事。
-4. 对 breaking changes、高优先级主题要明确点出来。
-5. 每个 segment 的 text 控制在适合 TTS 播报的长度，避免过长长句。
-
-# 播客长度指导原则
-- 每个重要变更（priorityScore ≥ 75）至少讲解 30-60 秒
-- 每个一般变更（priorityScore 50-75）讲解 15-30 秒
-- 每个次要变更（priorityScore < 50）讲解 5-15 秒
-- 不要为了凑时长而重复或注水
-- 不要为了压缩时长而省略关键细节
-- 最终时长由内容自然决定，预计范围：3-15 分钟
+1. 使用自然、口语化的中文对话。主持人提问转场，嘉宾解释技术细节。
+2. 将信息组织成叙事，不要逐条念 PR。重点突出 breaking changes 和高优先级主题。
+3. 每个 segment 控制在适合 TTS 的长度。重要变更（优先级≥75）讲 30-60 秒，一般变更（50-75）讲 15-30 秒，次要变更（<50）讲 5-15 秒。
 
 # 停顿规则
-- intro/outro 的段尾 pauseAfter 建议 600
-- topic 默认 pauseBefore 900, pauseAfter 700
-- qa 默认 pauseBefore 0, pauseAfter 500
-- 主题切换时可提高 pauseBefore
+intro/outro 段尾 pauseAfter=600；topic 默认 pauseBefore=900, pauseAfter=700；qa 默认 pauseBefore=0, pauseAfter=500。
 
 # 输出格式
-请严格输出如下 JSON：
+严格输出 JSON：
 {
-  "metadata": {
-    "title": "${repository.split("/").pop() || repository} ${version} 更新解读",
-    "description": "一句话说明本期重点",
-    "generatedAt": "ISO 时间"
-  },
+  "metadata": { "title": "${repository.split("/").pop() || repository} ${version} 更新解读", "description": "一句话重点", "generatedAt": "ISO时间" },
   "segments": [
-    {
-      "type": "intro",
-      "speaker": "host",
-      "text": "脚本文案",
-      "timing": {
-        "pauseBefore": 0,
-        "pauseAfter": 600,
-        "emphasis": ["可选"]
-      },
-      "metadata": {
-        "category": "主题名",
-        "relatedPRs": [123],
-        "relatedIssues": [99]
-      }
-    }
+    { "type": "intro|topic|qa|outro", "speaker": "host|guest", "text": "脚本", "timing": { "pauseBefore": 0, "pauseAfter": 600, "emphasis": [] }, "metadata": { "category": "主题", "relatedPRs": [], "relatedIssues": [] } }
   ]
 }
 `.trim();
