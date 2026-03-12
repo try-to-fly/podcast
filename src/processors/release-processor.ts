@@ -23,9 +23,16 @@ interface JSONLLMClient {
 
 export class ReleaseProcessor extends BaseProcessor<RawReleaseData, PodcastScript> {
   private llmClient: JSONLLMClient;
+  private model: string;
 
-  constructor(apiKey: string, baseUrl?: string, llmClient?: JSONLLMClient) {
+  constructor(
+    apiKey: string,
+    model: string,
+    baseUrl?: string,
+    llmClient?: JSONLLMClient,
+  ) {
     super();
+    this.model = model;
     this.llmClient = llmClient || new LLMClient(apiKey, baseUrl);
   }
 
@@ -38,7 +45,7 @@ export class ReleaseProcessor extends BaseProcessor<RawReleaseData, PodcastScrip
 
       // 调用 LLM 生成脚本
       const script = await this.llmClient.generateJSON<PodcastScript>(prompt, {
-        model: 'gpt-4-turbo-preview',
+        model: this.model,
         temperature: 0.7,
         stream: true,
       });

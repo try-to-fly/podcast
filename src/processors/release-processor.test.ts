@@ -37,12 +37,12 @@ function createRawReleaseData(): RawReleaseData {
 }
 
 describe('ReleaseProcessor', () => {
-  it('会使用流式 JSON 生成脚本', async () => {
-    const calls: Array<{ options?: { stream?: boolean } }> = [];
+  it('会使用流式 JSON 生成脚本，并透传传入模型', async () => {
+    const calls: Array<{ options?: { stream?: boolean; model?: string } }> = [];
     const fakeClient = {
       async generateJSON<T>(
         _prompt?: string,
-        options?: { stream?: boolean },
+        options?: { stream?: boolean; model?: string },
       ): Promise<T> {
         calls.push({ options });
         return {
@@ -64,10 +64,11 @@ describe('ReleaseProcessor', () => {
       },
     };
 
-    const processor = new ReleaseProcessor('test-key', undefined, fakeClient);
+    const processor = new ReleaseProcessor('test-key', 'user-selected-model', undefined, fakeClient);
     const script = await processor.process(createRawReleaseData());
 
     expect(script.segments).toHaveLength(1);
     expect(calls[0]?.options?.stream).toBe(true);
+    expect(calls[0]?.options?.model).toBe('user-selected-model');
   });
 });

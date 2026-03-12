@@ -60,12 +60,21 @@ pnpm dev config init
 # 设置 API 密钥
 pnpm dev config set llm.apiKey <your-openai-key>
 
+# 设置 LLM 模型
+pnpm dev config set llm.model gpt-5.2
+
 # 如需走代理（可选）
 pnpm dev config set tts.proxy http://127.0.0.1:7890
 
 # 配置最终音频的欢迎语和结束语（可选）
 pnpm dev config set audio.transition.introText 欢迎收听本期节目，我们先用一分钟进入状态。
 pnpm dev config set audio.transition.outroText 以上就是本期内容，感谢你的收听，我们下期再见。
+```
+
+如果要使用 `gpt-4-turbo-preview`，需要显式写入配置：
+
+```bash
+pnpm dev config set llm.model gpt-4-turbo-preview
 ```
 
 默认 TTS 音色为“女主持提问 + 男嘉宾回答”：

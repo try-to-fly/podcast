@@ -20,9 +20,10 @@ export class LLMClient {
     maxTokens?: number;
     timeout?: number;
   }): Promise<string> {
+    const model = this.resolveModel(options?.model);
     const response = await this.client.chat.completions.create(
       {
-        model: options?.model || 'gpt-4-turbo-preview',
+        model,
         messages: messages as any,
         temperature: options?.temperature || 0.7,
         max_tokens: options?.maxTokens || 4000,
@@ -72,9 +73,10 @@ export class LLMClient {
     timeout?: number;
     onProgress?: (chunk: string) => void;
   }): Promise<T> {
+    const model = this.resolveModel(options.model);
     const stream = await this.client.chat.completions.create(
       {
-        model: options.model || 'gpt-4-turbo-preview',
+        model,
         messages: [
           {
             role: 'system',
@@ -104,6 +106,14 @@ export class LLMClient {
     }
 
     return this.extractJSON<T>(fullResponse);
+  }
+
+  private resolveModel(model?: string): string {
+    if (typeof model !== 'string' || !model.trim()) {
+      throw new Error('LLM 模型未指定，请显式传入 model');
+    }
+
+    return model;
   }
 
   private extractJSON<T>(response: string): T {

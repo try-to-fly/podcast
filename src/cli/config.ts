@@ -84,7 +84,14 @@ export class Config {
    * 获取 LLM 模型
    */
   getLLMModel(): string {
-    return this.get("llm.model") || "gpt-4-turbo-preview";
+    const model = this.get("llm.model");
+    if (typeof model !== "string" || !model.trim()) {
+      throw new Error(
+        "LLM 模型未配置，请运行: podcast config set llm.model <model>",
+      );
+    }
+
+    return model;
   }
 
   getTTSProxy(): string | undefined {
