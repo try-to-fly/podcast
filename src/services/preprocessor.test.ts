@@ -171,6 +171,24 @@ function createRawData(): RawReleaseData {
         additions: 90,
         deletions: 14,
       },
+      'pr-60': {
+        type: 'pr',
+        number: 60,
+        title: 'fix(memory): preserve BM25 ordering',
+        body: [
+          '## Change Type (select all)',
+          '- [x] Bug fix',
+          '',
+          '## User-visible / Behavior Changes',
+          '- Restore correct BM25 ordering in hybrid search.',
+        ].join('\n'),
+        author: 'grace',
+        labels: ['channel: googlechat', 'extensions: memory-core', 'size: XS'],
+        commits: 1,
+        filesChanged: 3,
+        additions: 42,
+        deletions: 7,
+      },
     }
   };
 }
@@ -196,5 +214,16 @@ describe('ReleasePreprocessor', () => {
     expect(keptIds.has('pr-40')).toBe(true);
     expect(keptIds.has('pr-11')).toBe(true);
     expect(filteredIds.has('issue-20')).toBe(true);
+  });
+
+  it('分类会优先使用 release note 前缀，其次才是标题和高置信标签', async () => {
+    const mockLLMFilter = new MockLLMFilterService();
+    const result = await new ReleasePreprocessor(mockLLMFilter).process(createRawData());
+
+    const pr50 = result.items.find((item) => item.id === 'pr-50');
+    const pr60 = result.items.find((item) => item.id === 'pr-60');
+
+    expect(pr50?.category).toBe('Gateway');
+    expect(pr60?.category).toBe('Memory');
   });
 });

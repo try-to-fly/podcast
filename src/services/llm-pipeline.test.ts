@@ -183,8 +183,7 @@ function createResponses() {
       metadata: {
         title: 'OpenClaw v2026.3.8 更新解读',
         description: '重点聊备份和浏览器连接稳定性。',
-        duration: 180,
-        generatedAt: '2026-03-10T00:00:00Z',
+        generatedAt: 'invalid-date',
       },
       segments: [
         {
@@ -198,14 +197,14 @@ function createResponses() {
           speaker: 'host',
           text: '这次为什么先讲备份和浏览器？',
           timing: { pauseBefore: 900, pauseAfter: 700 },
-          metadata: { category: 'CLI 与浏览器体验', relatedPRs: [1, 2] },
+          metadata: { category: 'CLI 与浏览器体验', relatedPRs: ['pr-1', '2'] },
         },
         {
           type: 'qa',
           speaker: 'guest',
           text: '因为这两项改动同时补了安全感和稳定性。',
           timing: { pauseBefore: 0, pauseAfter: 500 },
-          metadata: { category: 'CLI 与浏览器体验', relatedPRs: [1, 2] },
+          metadata: { category: 'CLI 与浏览器体验', relatedPRs: ['pr-1', 'pr-2'] },
         },
         {
           type: 'outro',
@@ -214,7 +213,7 @@ function createResponses() {
           timing: { pauseBefore: 900, pauseAfter: 600 },
         },
       ],
-    } satisfies PodcastScript,
+    } as unknown as PodcastScript,
   ];
 }
 
@@ -263,6 +262,8 @@ describe('LLMPipeline caching and persistence', () => {
     const secondRun = await pipeline.process(createPreprocessedData(), { stagePaths });
     expect(fakeClient.callCount).toBe(4);
     expect(secondRun.script.segments).toHaveLength(4);
+    expect(secondRun.script.metadata.duration).toBeGreaterThan(0);
+    expect(secondRun.script.segments[1].metadata?.relatedPRs).toEqual([1, 2]);
   });
 
   it('后续阶段失败时，前面已完成阶段的文件仍然保留', async () => {

@@ -285,8 +285,8 @@ export class ReleasePreprocessor {
   ): PreprocessedReleaseItem {
     const category =
       this.pickFirstValue(relatedReleaseItems.map((item) => item.category)) ||
-      this.inferCategoryFromLabels(detail.labels) ||
       this.inferCategoryFromTitle(detail.title) ||
+      this.inferCategoryFromLabels(detail.labels) ||
       "General";
     const subcategory = this.pickFirstValue(relatedReleaseItems.map((item) => item.subcategory));
     const summary = this.extractSummary(detail.body, relatedReleaseItems[0]?.text);
@@ -541,20 +541,51 @@ export class ReleasePreprocessor {
   }
 
   private inferCategoryFromLabels(labels: string[]): string | null {
+    const appCategories: string[] = [];
+    const exactCategories: string[] = [];
+    const channelCategories: string[] = [];
+
     for (const label of labels) {
       if (label.startsWith("app:")) {
-        return this.normalizeCategory(label.split(":")[1]) || null;
+        const normalized = this.normalizeCategory(label.split(":")[1]);
+        if (normalized) {
+          appCategories.push(normalized);
+        }
+        continue;
       }
-      if (label.includes(":")) {
-        const [, value] = label.split(":", 2);
-        const normalized = this.normalizeCategory(value);
-        if (normalized && !["Xl", "L", "M", "S", "Xs"].includes(normalized)) {
-          return normalized;
+
+      if (
+        /^(cli|gateway|agents|commands|android|ios|macos|docker|browser|telegram|matrix|line|discord|slack|feishu|mattermost|signal|imessage|whatsapp-web|security|plugins|memory|cron|heartbeat)$/i.test(
+          label,
+        )
+      ) {
+        const normalized = this.normalizeCategory(label);
+        if (normalized) {
+          exactCategories.push(normalized);
+        }
+        continue;
+      }
+
+      const channelMatch = label.match(/^channel:\s*(.+)$/i);
+      if (channelMatch) {
+        const normalized = this.normalizeCategory(channelMatch[1]);
+        if (normalized) {
+          channelCategories.push(normalized);
         }
       }
-      if (/^(cli|gateway|agents|commands|android|ios|macos|docker|browser|telegram|matrix)$/i.test(label)) {
-        return this.normalizeCategory(label) || null;
-      }
+    }
+
+    if (appCategories.length > 0) {
+      return appCategories[0];
+    }
+
+    if (exactCategories.length > 0) {
+      return exactCategories[0];
+    }
+
+    const uniqueChannels = Array.from(new Set(channelCategories));
+    if (uniqueChannels.length === 1) {
+      return uniqueChannels[0];
     }
 
     return null;
@@ -586,10 +617,19 @@ export class ReleasePreprocessor {
       api: "API",
       ios: "iOS",
       macos: "macOS",
+      imessage: "iMessage",
       acp: "ACP",
       acpx: "ACPX",
       cdp: "CDP",
       dm: "DM",
+      llm: "LLM",
+      qmd: "QMD",
+      line: "LINE",
+      webui: "Web UI",
+      "web-ui": "Web UI",
+      openai: "OpenAI",
+      "openai-image-gen": "OpenAI Image Gen",
+      "whatsapp-web": "WhatsApp Web",
       wsl2: "WSL2",
     };
 

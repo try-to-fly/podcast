@@ -15,7 +15,7 @@ import {
   SUMMARY_SYSTEM_PROMPT,
   buildSummaryPrompt,
 } from "../prompts/summary.js";
-import { PodcastScript } from "../types/podcast-script.js";
+import { PodcastScript, Segment } from "../types/podcast-script.js";
 import {
   GroupedStageResult,
   NarrativeStructureStageResult,
@@ -625,6 +625,7 @@ export class LLMPipeline {
 
     try {
       const prompt = buildScriptPrompt(
+        input,
         input.metadata.repository,
         input.metadata.version,
         summary,
@@ -709,9 +710,10 @@ export class LLMPipeline {
         },
       );
 
-      this.validateScript(script);
-      this.validateScriptQuality(script, summary, grouped);
-      const result = this.attachCacheToStage("script", script, cacheKey);
+      const normalizedScript = this.normalizeScript(script);
+      this.validateScript(normalizedScript);
+      this.validateScriptQuality(normalizedScript, summary, grouped);
+      const result = this.attachCacheToStage("script", normalizedScript, cacheKey);
       await this.persistStageResult("script", options.path, result);
       logger.succeedSpinner(
         `脚本生成完成，共 ${result.segments.length} 个片段`,
@@ -1188,9 +1190,183 @@ export class LLMPipeline {
     return batches;
   }
 
+  private normalizeScript(script: PodcastScript): PodcastScript {
+    const segments = (script.segments || []).map((segment) =>
+      this.normalizeSegment(segment),
+    );
+
+    const title = script.metadata?.title?.trim() || "未命名更新解读";
+    const description =
+      script.metadata?.description?.trim() || "本期聚焦版本里的重要变化。";
+    const generatedAt = this.normalizeGeneratedAt(script.metadata?.generatedAt);
+    const duration =
+      typeof script.metadata?.duration === "number" &&
+      Number.isFinite(script.metadata.duration) &&
+      script.metadata.duration > 0
+        ? Math.round(script.metadata.duration)
+        : this.estimateDurationSeconds(segments);
+
+    return {
+      ...script,
+      metadata: {
+        ...script.metadata,
+        title,
+        description,
+        duration,
+        generatedAt,
+      },
+      segments,
+    };
+  }
+
+  private normalizeSegment(segment: Segment): Segment {
+    const defaults = this.getDefaultTiming(segment.type);
+    const metadata = segment.metadata
+      ? {
+          ...segment.metadata,
+          category: segment.metadata.category?.trim() || undefined,
+          relatedPRs: this.normalizeReferenceNumbers(
+            segment.metadata.relatedPRs as Array<number | string> | undefined,
+            "pr",
+          ),
+          relatedIssues: this.normalizeReferenceNumbers(
+            segment.metadata.relatedIssues as Array<number | string> | undefined,
+            "issue",
+          ),
+        }
+      : undefined;
+
+    return {
+      ...segment,
+      text: segment.text?.trim() || "",
+      timing: {
+        pauseBefore: this.normalizePauseValue(
+          segment.timing?.pauseBefore,
+          defaults.pauseBefore,
+        ),
+        pauseAfter: this.normalizePauseValue(
+          segment.timing?.pauseAfter,
+          defaults.pauseAfter,
+        ),
+        emphasis: this.ensureStringArray(segment.timing?.emphasis, []),
+      },
+      metadata,
+    };
+  }
+
+  private normalizeReferenceNumbers(
+    values: Array<number | string> | undefined,
+    prefix: "pr" | "issue",
+  ): number[] | undefined {
+    if (!values) {
+      return undefined;
+    }
+
+    const normalized = Array.from(
+      new Set(
+        values
+          .map((value) => {
+            if (typeof value === "number" && Number.isInteger(value)) {
+              return value;
+            }
+
+            if (typeof value === "string") {
+              const trimmed = value.trim();
+              const exactMatch = trimmed.match(
+                new RegExp(`^${prefix}-(\\d+)$`, "i"),
+              );
+              if (exactMatch) {
+                return Number(exactMatch[1]);
+              }
+
+              const plainMatch = trimmed.match(/^(\d+)$/);
+              if (plainMatch) {
+                return Number(plainMatch[1]);
+              }
+            }
+
+            return null;
+          })
+          .filter((value): value is number => value !== null),
+      ),
+    );
+
+    return normalized.length > 0 ? normalized : undefined;
+  }
+
+  private normalizeGeneratedAt(value: string | undefined): string {
+    if (!value) {
+      return new Date().toISOString();
+    }
+
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return new Date().toISOString();
+    }
+
+    return date.toISOString();
+  }
+
+  private normalizePauseValue(
+    value: number | undefined,
+    fallback: number,
+  ): number {
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+      return Math.round(value);
+    }
+
+    return fallback;
+  }
+
+  private getDefaultTiming(
+    type: Segment["type"],
+  ): Pick<Segment["timing"], "pauseBefore" | "pauseAfter"> {
+    if (type === "intro" || type === "outro") {
+      return { pauseBefore: 0, pauseAfter: 600 };
+    }
+
+    if (type === "qa") {
+      return { pauseBefore: 0, pauseAfter: 500 };
+    }
+
+    return { pauseBefore: 900, pauseAfter: 700 };
+  }
+
+  private estimateDurationSeconds(segments: Segment[]): number {
+    const totalChars = segments.reduce(
+      (sum, segment) => sum + segment.text.replace(/\s+/g, "").length,
+      0,
+    );
+    const totalPauseMs = segments.reduce(
+      (sum, segment) =>
+        sum + segment.timing.pauseBefore + segment.timing.pauseAfter,
+      0,
+    );
+
+    const speechSeconds = totalChars / 4;
+    const pauseSeconds = totalPauseMs / 1000;
+
+    return Math.max(1, Math.round(speechSeconds + pauseSeconds));
+  }
+
   private validateScript(script: PodcastScript): void {
     if (!script.metadata || !script.segments || script.segments.length === 0) {
       throw new Error("脚本格式不正确：缺少 metadata 或 segments");
+    }
+
+    if (
+      !script.metadata.title?.trim() ||
+      !script.metadata.description?.trim() ||
+      !script.metadata.generatedAt ||
+      typeof script.metadata.duration !== "number" ||
+      !Number.isFinite(script.metadata.duration) ||
+      script.metadata.duration <= 0
+    ) {
+      throw new Error("脚本格式不正确：metadata 缺少必需字段");
+    }
+
+    if (Number.isNaN(new Date(script.metadata.generatedAt).getTime())) {
+      throw new Error("脚本格式不正确：generatedAt 不是合法时间");
     }
 
     for (const segment of script.segments) {
@@ -1201,6 +1377,44 @@ export class LLMPipeline {
         !segment.timing
       ) {
         throw new Error("脚本格式不正确：segment 缺少必需字段");
+      }
+
+      if (!["intro", "topic", "qa", "outro"].includes(segment.type)) {
+        throw new Error("脚本格式不正确：segment.type 非法");
+      }
+
+      if (!["host", "guest"].includes(segment.speaker)) {
+        throw new Error("脚本格式不正确：segment.speaker 非法");
+      }
+
+      if (
+        typeof segment.timing.pauseBefore !== "number" ||
+        typeof segment.timing.pauseAfter !== "number" ||
+        segment.timing.pauseBefore < 0 ||
+        segment.timing.pauseAfter < 0
+      ) {
+        throw new Error("脚本格式不正确：timing 字段非法");
+      }
+
+      if (
+        segment.timing.emphasis &&
+        !segment.timing.emphasis.every((item) => typeof item === "string")
+      ) {
+        throw new Error("脚本格式不正确：emphasis 字段非法");
+      }
+
+      if (
+        segment.metadata?.relatedPRs &&
+        !segment.metadata.relatedPRs.every((item) => Number.isInteger(item))
+      ) {
+        throw new Error("脚本格式不正确：relatedPRs 必须为数字数组");
+      }
+
+      if (
+        segment.metadata?.relatedIssues &&
+        !segment.metadata.relatedIssues.every((item) => Number.isInteger(item))
+      ) {
+        throw new Error("脚本格式不正确：relatedIssues 必须为数字数组");
       }
     }
   }
