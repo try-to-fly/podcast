@@ -45,6 +45,8 @@ interface JSONLLMClient {
       model?: string;
       temperature?: number;
       maxTokens?: number;
+      stream?: boolean;
+      onProgress?: (chunk: string) => void;
     },
   ): Promise<T>;
 }
@@ -320,9 +322,11 @@ export class LLMPipeline {
               factor: 2,               // 指数因子（1s → 2s → 4s → 8s → 10s）
               randomize: true,         // 添加随机抖动，避免雷鸣群效应
               onFailedAttempt: (error) => {
+                const delay = (error as any).computedDelay;
+                const delayText = delay && !isNaN(delay) ? `等待 ${Math.round(delay / 1000)}s 后重试...` : '准备重试...';
                 logger.warn(
                   `摘要生成失败（第 ${error.attemptNumber}/${attempts} 次尝试），` +
-                  `${error.retriesLeft} 次重试剩余，等待 ${Math.round(error.computedDelay / 1000)}s 后重试...`
+                  `${error.retriesLeft} 次重试剩余，${delayText}`
                 );
               },
             },
@@ -469,9 +473,11 @@ export class LLMPipeline {
           factor: 2,               // 指数因子（2s → 4s → 8s → 16s → 20s）
           randomize: true,         // 添加随机抖动，避免雷鸣群效应
           onFailedAttempt: (error) => {
+            const delay = (error as any).computedDelay;
+            const delayText = delay && !isNaN(delay) ? `等待 ${Math.round(delay / 1000)}s 后重试...` : '准备重试...';
             logger.warn(
               `分组失败（第 ${error.attemptNumber}/${attempts} 次尝试），` +
-              `${error.retriesLeft} 次重试剩余，等待 ${Math.round(error.computedDelay / 1000)}s 后重试...`
+              `${error.retriesLeft} 次重试剩余，${delayText}`
             );
           },
         },
@@ -576,9 +582,11 @@ export class LLMPipeline {
           factor: 2,               // 指数因子（2s → 4s → 8s → 16s → 20s）
           randomize: true,         // 添加随机抖动，避免雷鸣群效应
           onFailedAttempt: (error) => {
+            const delay = (error as any).computedDelay;
+            const delayText = delay && !isNaN(delay) ? `等待 ${Math.round(delay / 1000)}s 后重试...` : '准备重试...';
             logger.warn(
               `结构生成失败（第 ${error.attemptNumber}/${attempts} 次尝试），` +
-              `${error.retriesLeft} 次重试剩余，等待 ${Math.round(error.computedDelay / 1000)}s 后重试...`
+              `${error.retriesLeft} 次重试剩余，${delayText}`
             );
           },
         },
