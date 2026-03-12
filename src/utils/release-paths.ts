@@ -9,6 +9,7 @@ export interface ReleaseFilePaths {
   grouped: string;
   structure: string;
   script: string;
+  showNotes: string;
   audio: string;
 }
 
@@ -35,6 +36,7 @@ export function getReleaseFilePaths(
     grouped: join(releaseDir, "grouped.json"),
     structure: join(releaseDir, "structure.json"),
     script: join(releaseDir, "script.json"),
+    showNotes: join(releaseDir, "show-notes.txt"),
     audio: join(releaseDir, "audio.mp3"),
   };
 }

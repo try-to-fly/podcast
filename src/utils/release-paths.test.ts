@@ -14,6 +14,7 @@ describe('release-paths', () => {
     expect(paths.preprocessed).toBe('/tmp/workspace/data/openclaw-v2026.3.8/preprocessed.json');
     expect(paths.summary).toBe('/tmp/workspace/data/openclaw-v2026.3.8/summary.json');
     expect(paths.script).toBe('/tmp/workspace/data/openclaw-v2026.3.8/script.json');
+    expect(paths.showNotes).toBe('/tmp/workspace/data/openclaw-v2026.3.8/show-notes.txt');
     expect(paths.audio).toBe('/tmp/workspace/data/openclaw-v2026.3.8/audio.mp3');
   });
 });

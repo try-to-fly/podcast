@@ -8,6 +8,7 @@ import { GitHubReleaseFetcher } from '../../fetchers/github-release.js';
 import { LLMPipeline } from '../../services/llm-pipeline.js';
 import { ReleasePreprocessor } from '../../services/preprocessor.js';
 import { LLMFilterService } from '../../services/llm-filter.js';
+import { ShowNotesGenerator } from '../../services/show-notes-generator.js';
 import { AudioComposer, AudioSegment } from '../../synthesizers/audio-composer.js';
 import { TTSClient } from '../../synthesizers/tts-client.js';
 import { PreprocessedReleaseData, PipelineStageName } from '../../types/processing.js';
@@ -68,6 +69,7 @@ export function createGenerateCommand(): Command {
     .option('--force-tts', '忽略缓存并强制重新合成（覆盖缓存）')
     .option('--skip-fetch', '跳过数据采集阶段（假设 raw.json 已存在）')
     .option('--skip-preprocess', '跳过预处理阶段（假设 preprocessed.json 已存在）')
+    .option('--force-show-notes', '忽略已有 show notes 并重新生成')
     .option('--force-all', '强制重新执行所有阶段，忽略已有文件')
     .action(async (
       repo: string,
@@ -79,6 +81,7 @@ export function createGenerateCommand(): Command {
         forceTts?: boolean;
         skipFetch?: boolean;
         skipPreprocess?: boolean;
+        forceShowNotes?: boolean;
         forceAll?: boolean;
       },
     ) => {
@@ -168,6 +171,21 @@ export function createGenerateCommand(): Command {
         });
         logger.success(`播客脚本已保存: ${paths.script}`);
 
+        logger.info('\n[阶段3.5/4] 生成 show notes');
+        const showNotesExists = await fileExists(paths.showNotes);
+        if (showNotesExists && !options.forceShowNotes && !options.forceAll) {
+          logger.info(`✓ 检测到已有 show notes: ${paths.showNotes}`);
+        } else {
+          const showNotesGenerator = new ShowNotesGenerator(
+            appConfig.getLLMApiKey(),
+            appConfig.getLLMModel(),
+            appConfig.getLLMBaseUrl(),
+          );
+          const showNotes = await showNotesGenerator.generate(artifacts.script);
+          await showNotesGenerator.writeToFile(paths.showNotes, showNotes);
+          logger.success(`show notes 已保存: ${paths.showNotes}`);
+        }
+
         // 阶段4: TTS 转换（检查是否已存在）
         logger.info('\n[阶段4/4] TTS 转换');
         const audioExists = await checkAudioExists(paths);
@@ -183,6 +201,7 @@ export function createGenerateCommand(): Command {
           logger.info(`  - 分组: ${paths.grouped}`);
           logger.info(`  - 结构: ${paths.structure}`);
           logger.info(`  - 播客脚本: ${paths.script}`);
+          logger.info(`  - Show Notes: ${paths.showNotes}`);
           logger.info(`  - 音频文件: ${paths.audio}`);
           return;
         }
@@ -254,6 +273,7 @@ export function createGenerateCommand(): Command {
         logger.info(`  - 分组: ${paths.grouped}`);
         logger.info(`  - 结构: ${paths.structure}`);
         logger.info(`  - 播客脚本: ${paths.script}`);
+        logger.info(`  - Show Notes: ${paths.showNotes}`);
         logger.info(`  - 音频文件: ${paths.audio}`);
       } catch (error: unknown) {
         logger.error(`生成失败: ${formatErrorMessage(error)}`);

@@ -6,6 +6,8 @@ import { appConfig } from '../config.js';
 import { LLMPipeline } from '../../services/llm-pipeline.js';
 import { ReleasePreprocessor } from '../../services/preprocessor.js';
 import { LLMFilterService } from '../../services/llm-filter.js';
+import { ShowNotesGenerator } from '../../services/show-notes-generator.js';
+import { PodcastScript } from '../../types/podcast-script.js';
 import { RawReleaseData } from '../../types/raw-data.js';
 import { PipelineStageName, PreprocessedReleaseData } from '../../types/processing.js';
 import { fileExists, readJSON, writeJSON } from '../../utils/file-io.js';
@@ -123,6 +125,44 @@ export function createProcessCommand(): Command {
         logger.info(`  - 脚本片段: ${artifacts.script.segments.length}`);
       } catch (error: any) {
         logger.error(`脚本生成失败: ${error.message}`);
+        process.exit(1);
+      }
+    });
+
+  cmd
+    .command('generate-show-notes <repo> <version>')
+    .description('基于最终 script.json 生成播客 show notes 文本文件')
+    .option('--script-input <path>', '脚本文件路径')
+    .option('--output <path>', 'show notes 输出路径')
+    .action(async (
+      repo: string,
+      version: string,
+      options: {
+        scriptInput?: string;
+        output?: string;
+      },
+    ) => {
+      try {
+        const paths = getReleaseFilePaths(repo, version);
+        const scriptPath = options.scriptInput || paths.script;
+        const outputPath = options.output || paths.showNotes;
+
+        await assertFileExists(scriptPath, '脚本文件不存在，请先运行 generate-script');
+
+        logger.info(`开始生成 show notes: ${scriptPath}`);
+        const script = await readJSON<PodcastScript>(scriptPath);
+        const generator = new ShowNotesGenerator(
+          appConfig.getLLMApiKey(),
+          appConfig.getLLMModel(),
+          appConfig.getLLMBaseUrl(),
+        );
+
+        const showNotes = await generator.generate(script);
+        await generator.writeToFile(outputPath, showNotes);
+
+        logger.success(`show notes 已保存到: ${outputPath}`);
+      } catch (error: any) {
+        logger.error(`show notes 生成失败: ${error.message}`);
         process.exit(1);
       }
     });
