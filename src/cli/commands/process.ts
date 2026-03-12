@@ -1,15 +1,22 @@
 // 阶段 1.5 / 2: 数据预处理与脚本生成命令
 
 import { Command } from 'commander';
-import { dirname, join } from 'path';
+import { join } from 'path';
 import { appConfig } from '../config.js';
+import {
+  buildPipelineStagePaths,
+  DEFAULT_PIPELINE_CONCURRENCY,
+  DEFAULT_PIPELINE_RETRIES,
+  parseForceStages,
+  parsePositiveInt,
+} from '../pipeline-options.js';
 import { LLMPipeline } from '../../services/llm-pipeline.js';
 import { ReleasePreprocessor } from '../../services/preprocessor.js';
 import { LLMFilterService } from '../../services/llm-filter.js';
 import { ShowNotesGenerator } from '../../services/show-notes-generator.js';
 import { PodcastScript } from '../../types/podcast-script.js';
 import { RawReleaseData } from '../../types/raw-data.js';
-import { PipelineStageName, PreprocessedReleaseData } from '../../types/processing.js';
+import { PreprocessedReleaseData } from '../../types/processing.js';
 import { fileExists, readJSON, writeJSON } from '../../utils/file-io.js';
 import { logger } from '../../utils/logger.js';
 import { getReleaseFilePaths } from '../../utils/release-paths.js';
@@ -67,8 +74,18 @@ export function createProcessCommand(): Command {
     .option('--script-output <path>', '最终脚本输出文件路径')
     .option('--no-cache', '禁用阶段缓存')
     .option('--force <stages>', '强制重跑指定阶段，支持 summary,grouped,structure,script')
-    .option('--concurrency <n>', 'LLM 并发数（默认 3，仅摘要阶段生效）', parsePositiveInt, 3)
-    .option('--retries <n>', 'LLM 总尝试次数（默认 3）', parsePositiveInt, 3)
+    .option(
+      '--concurrency <n>',
+      'LLM 并发数（默认 3，仅摘要阶段生效）',
+      parsePositiveInt,
+      DEFAULT_PIPELINE_CONCURRENCY,
+    )
+    .option(
+      '--retries <n>',
+      'LLM 总尝试次数（默认 3）',
+      parsePositiveInt,
+      DEFAULT_PIPELINE_RETRIES,
+    )
     .action(async (
       repo: string,
       version: string,
@@ -85,11 +102,10 @@ export function createProcessCommand(): Command {
       try {
         const paths = getReleaseFilePaths(repo, version);
         const inputPath = options.input || paths.preprocessed;
-        const processedDir = options.processedDir || dirname(paths.summary);
-        const summaryPath = join(processedDir, `${paths.prefix}-summary.json`);
-        const groupedPath = join(processedDir, `${paths.prefix}-grouped.json`);
-        const structurePath = join(processedDir, `${paths.prefix}-structure.json`);
-        const scriptPath = options.scriptOutput || paths.script;
+        const stagePaths = buildPipelineStagePaths(paths, {
+          processedDir: options.processedDir,
+          scriptOutput: options.scriptOutput,
+        });
 
         await assertFileExists(inputPath, '预处理数据文件不存在，请先运行 preprocess');
 
@@ -105,20 +121,15 @@ export function createProcessCommand(): Command {
           forceStages: parseForceStages(options.force),
           concurrency: options.concurrency,
           retries: options.retries,
-          stagePaths: {
-            summary: summaryPath,
-            grouped: groupedPath,
-            structure: structurePath,
-            script: scriptPath,
-          }
+          stagePaths,
         });
 
         logger.success(`多阶段加工完成`);
         logger.info(`输出文件:`);
-        logger.info(`  - 摘要: ${summaryPath}`);
-        logger.info(`  - 分组: ${groupedPath}`);
-        logger.info(`  - 结构: ${structurePath}`);
-        logger.info(`  - 脚本: ${scriptPath}`);
+        logger.info(`  - 摘要: ${stagePaths.summary}`);
+        logger.info(`  - 分组: ${stagePaths.grouped}`);
+        logger.info(`  - 结构: ${stagePaths.structure}`);
+        logger.info(`  - 脚本: ${stagePaths.script}`);
         logger.info(`统计信息:`);
         logger.info(`  - 摘要条目: ${artifacts.summary.items.length}`);
         logger.info(`  - 主题组数: ${artifacts.grouped.groups.length}`);
@@ -174,32 +185,4 @@ async function assertFileExists(filePath: string, errorMessage: string): Promise
   if (!(await fileExists(filePath))) {
     throw new Error(`${errorMessage}: ${filePath}`);
   }
-}
-
-function parseForceStages(value?: string): PipelineStageName[] {
-  if (!value) {
-    return [];
-  }
-
-  const allowed = new Set<PipelineStageName>(['summary', 'grouped', 'structure', 'script']);
-  const stages = value
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean) as PipelineStageName[];
-
-  for (const stage of stages) {
-    if (!allowed.has(stage)) {
-      throw new Error(`无效阶段: ${stage}，可选值为 summary, grouped, structure, script`);
-    }
-  }
-
-  return stages;
-}
-
-function parsePositiveInt(value: string): number {
-  const n = Number.parseInt(value, 10);
-  if (!Number.isFinite(n) || n <= 0) {
-    throw new Error('必须是正整数');
-  }
-  return n;
 }

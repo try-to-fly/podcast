@@ -4,6 +4,13 @@ import { promises as fs } from 'fs';
 import { join } from 'path';
 import { Command } from 'commander';
 import { appConfig } from '../config.js';
+import {
+  buildPipelineStagePaths,
+  DEFAULT_PIPELINE_CONCURRENCY,
+  DEFAULT_PIPELINE_RETRIES,
+  parseForceStages,
+  parsePositiveInt,
+} from '../pipeline-options.js';
 import { GitHubReleaseFetcher } from '../../fetchers/github-release.js';
 import { LLMPipeline } from '../../services/llm-pipeline.js';
 import { ReleasePreprocessor } from '../../services/preprocessor.js';
@@ -11,7 +18,7 @@ import { LLMFilterService } from '../../services/llm-filter.js';
 import { ShowNotesGenerator } from '../../services/show-notes-generator.js';
 import { AudioComposer, AudioSegment } from '../../synthesizers/audio-composer.js';
 import { TTSClient } from '../../synthesizers/tts-client.js';
-import { PreprocessedReleaseData, PipelineStageName } from '../../types/processing.js';
+import { PreprocessedReleaseData } from '../../types/processing.js';
 import { RawReleaseData } from '../../types/raw-data.js';
 import { writeJSON, readJSON, fileExists } from '../../utils/file-io.js';
 import { logger } from '../../utils/logger.js';
@@ -71,6 +78,18 @@ export function createGenerateCommand(): Command {
     .option('--skip-preprocess', '跳过预处理阶段（假设 preprocessed.json 已存在）')
     .option('--force-show-notes', '忽略已有 show notes 并重新生成')
     .option('--force-all', '强制重新执行所有阶段，忽略已有文件')
+    .option(
+      '--concurrency <n>',
+      'LLM 并发数（默认 3，仅摘要阶段生效）',
+      parsePositiveInt,
+      DEFAULT_PIPELINE_CONCURRENCY,
+    )
+    .option(
+      '--retries <n>',
+      'LLM 总尝试次数（默认 3）',
+      parsePositiveInt,
+      DEFAULT_PIPELINE_RETRIES,
+    )
     .action(async (
       repo: string,
       version: string,
@@ -83,6 +102,8 @@ export function createGenerateCommand(): Command {
         skipPreprocess?: boolean;
         forceShowNotes?: boolean;
         forceAll?: boolean;
+        concurrency: number;
+        retries: number;
       },
     ) => {
       try {
@@ -154,6 +175,7 @@ export function createGenerateCommand(): Command {
         }
 
         logger.info('\n[阶段3/4] 多阶段 LLM 加工');
+        const stagePaths = buildPipelineStagePaths(paths);
         const pipeline = new LLMPipeline(
           appConfig.getLLMApiKey(),
           appConfig.getLLMModel(),
@@ -162,14 +184,11 @@ export function createGenerateCommand(): Command {
         const artifacts = await pipeline.process(preprocessed, {
           useCache: options.cache,
           forceStages: parseForceStages(options.force),
-          stagePaths: {
-            summary: paths.summary,
-            grouped: paths.grouped,
-            structure: paths.structure,
-            script: paths.script,
-          }
+          concurrency: options.concurrency,
+          retries: options.retries,
+          stagePaths,
         });
-        logger.success(`播客脚本已保存: ${paths.script}`);
+        logger.success(`播客脚本已保存: ${stagePaths.script}`);
 
         logger.info('\n[阶段3.5/4] 生成 show notes');
         const showNotesExists = await fileExists(paths.showNotes);
@@ -197,10 +216,10 @@ export function createGenerateCommand(): Command {
           logger.info('\n输出文件:');
           logger.info(`  - 原始数据: ${paths.raw}`);
           logger.info(`  - 预处理数据: ${paths.preprocessed}`);
-          logger.info(`  - 摘要: ${paths.summary}`);
-          logger.info(`  - 分组: ${paths.grouped}`);
-          logger.info(`  - 结构: ${paths.structure}`);
-          logger.info(`  - 播客脚本: ${paths.script}`);
+          logger.info(`  - 摘要: ${stagePaths.summary}`);
+          logger.info(`  - 分组: ${stagePaths.grouped}`);
+          logger.info(`  - 结构: ${stagePaths.structure}`);
+          logger.info(`  - 播客脚本: ${stagePaths.script}`);
           logger.info(`  - Show Notes: ${paths.showNotes}`);
           logger.info(`  - 音频文件: ${paths.audio}`);
           return;
@@ -269,10 +288,10 @@ export function createGenerateCommand(): Command {
         logger.info('\n输出文件:');
         logger.info(`  - 原始数据: ${paths.raw}`);
         logger.info(`  - 预处理数据: ${paths.preprocessed}`);
-        logger.info(`  - 摘要: ${paths.summary}`);
-        logger.info(`  - 分组: ${paths.grouped}`);
-        logger.info(`  - 结构: ${paths.structure}`);
-        logger.info(`  - 播客脚本: ${paths.script}`);
+        logger.info(`  - 摘要: ${stagePaths.summary}`);
+        logger.info(`  - 分组: ${stagePaths.grouped}`);
+        logger.info(`  - 结构: ${stagePaths.structure}`);
+        logger.info(`  - 播客脚本: ${stagePaths.script}`);
         logger.info(`  - Show Notes: ${paths.showNotes}`);
         logger.info(`  - 音频文件: ${paths.audio}`);
       } catch (error: unknown) {
@@ -282,26 +301,6 @@ export function createGenerateCommand(): Command {
     });
 
   return cmd;
-}
-
-function parseForceStages(value?: string): PipelineStageName[] {
-  if (!value) {
-    return [];
-  }
-
-  const allowed = new Set<PipelineStageName>(['summary', 'grouped', 'structure', 'script']);
-  const stages = value
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean) as PipelineStageName[];
-
-  for (const stage of stages) {
-    if (!allowed.has(stage)) {
-      throw new Error(`无效阶段: ${stage}，可选值为 summary, grouped, structure, script`);
-    }
-  }
-
-  return stages;
 }
 
 function formatErrorMessage(error: unknown): string {

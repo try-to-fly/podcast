@@ -130,7 +130,15 @@ pnpm dev synthesize data/scripts/openclaw-v2026.3.8-script.json --force-tts
 
 ```bash
 pnpm dev generate github-release openclaw/openclaw v2026.3.8
+
+# 与 process generate-script 使用同一组 LLM 阶段配置
+pnpm dev generate github-release openclaw/openclaw v2026.3.8 --concurrency 3 --retries 3
 ```
+
+说明：
+
+- `generate github-release` 与 `process generate-script` 默认共用同一组阶段产物文件：`summary.json`、`grouped.json`、`structure.json`、`script.json`
+- 因此可以先分阶段执行，再切回一键执行继续复用已有阶段结果
 
 ## 依赖要求
 
