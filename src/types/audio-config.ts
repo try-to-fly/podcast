@@ -20,6 +20,10 @@ export interface AudioConfig {
     topicTransition: number; // 话题切换停顿
     qaGap: number;           // 问答间隔
   };
+  transition: {
+    introText: string;       // 最终音频前置欢迎语
+    outroText: string;       // 最终音频结束语
+  };
 }
 
 export const DEFAULT_AUDIO_CONFIG: AudioConfig = {
@@ -41,6 +45,10 @@ export const DEFAULT_AUDIO_CONFIG: AudioConfig = {
     defaultPause: 300,       // 句子结束
     topicTransition: 1000,   // 话题切换
     qaGap: 800               // 问答间隔
+  },
+  transition: {
+    introText: '',
+    outroText: ''
   }
 };
 
@@ -74,6 +82,16 @@ export function normalizeAudioConfig(config?: Partial<AudioConfig> | null): Audi
     timing: {
       ...DEFAULT_AUDIO_CONFIG.timing,
       ...config?.timing
+    },
+    transition: {
+      introText:
+        typeof config?.transition?.introText === 'string'
+          ? config.transition.introText.trim()
+          : DEFAULT_AUDIO_CONFIG.transition.introText,
+      outroText:
+        typeof config?.transition?.outroText === 'string'
+          ? config.transition.outroText.trim()
+          : DEFAULT_AUDIO_CONFIG.transition.outroText
     }
   };
 }

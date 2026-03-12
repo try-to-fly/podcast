@@ -32,6 +32,9 @@ configCmd
     logger.info('  podcast config set llm.apiKey <your-openai-key>');
     logger.info('如需代理可选设置:');
     logger.info('  podcast config set tts.proxy http://127.0.0.1:7890');
+    logger.info('如需给最终音频增加欢迎语/结束语:');
+    logger.info('  podcast config set audio.transition.introText 欢迎收听本期节目');
+    logger.info('  podcast config set audio.transition.outroText 感谢收听，我们下期再见');
   });
 
 configCmd

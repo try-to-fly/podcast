@@ -27,7 +27,6 @@ export function createSynthesizeCommand(): Command {
         // 读取脚本
         const script = await readJSON<PodcastScript>(scriptFile);
         logger.success('播客脚本加载成功');
-        const segments = getSegmentsForSynthesis(script);
 
         // 检查 FFmpeg
         const composer = new AudioComposer();
@@ -40,6 +39,7 @@ export function createSynthesizeCommand(): Command {
         const audioConfig = appConfig.getAudioConfig();
         const ttsProxy = appConfig.getTTSProxy();
         const ttsTimeout = appConfig.getTTSTimeout();
+        const segments = getSegmentsForSynthesis(script, audioConfig);
 
         // 从脚本文件路径提取 prefix（期号目录名）
         const scriptDir = scriptFile.split('/').slice(0, -1).join('/');

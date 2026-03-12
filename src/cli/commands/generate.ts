@@ -202,7 +202,7 @@ export function createGenerateCommand(): Command {
         const ttsClient = new TTSClient();
         const ttsCacheDir = join(process.cwd(), 'data', 'cache', 'tts');
 
-        const segments = getSegmentsForSynthesis(artifacts.script);
+        const segments = getSegmentsForSynthesis(artifacts.script, audioConfig);
         logger.startSpinner(`正在合成 ${segments.length} 个音频片段...`);
         const audioSegments: AudioSegment[] = [];
 

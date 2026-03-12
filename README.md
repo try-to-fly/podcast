@@ -62,12 +62,21 @@ pnpm dev config set llm.apiKey <your-openai-key>
 
 # 如需走代理（可选）
 pnpm dev config set tts.proxy http://127.0.0.1:7890
+
+# 配置最终音频的欢迎语和结束语（可选）
+pnpm dev config set audio.transition.introText 欢迎收听本期节目，我们先用一分钟进入状态。
+pnpm dev config set audio.transition.outroText 以上就是本期内容，感谢你的收听，我们下期再见。
 ```
 
 默认 TTS 音色为“女主持提问 + 男嘉宾回答”：
 
 - `host`: `zh-CN-XiaoxiaoNeural`
 - `guest`: `zh-CN-YunxiNeural`
+
+最终音频支持在正文前后额外插入过渡语：
+
+- `audio.transition.introText`: 正文开始前的欢迎语
+- `audio.transition.outroText`: 正文结束后的收尾语
 
 ## 使用方法
 

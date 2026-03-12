@@ -35,11 +35,17 @@ describe('audio-config', () => {
         topicTransition: 1500,
         qaGap: 600,
       },
+      transition: {
+        introText: '  欢迎收听本期节目  ',
+        outroText: '感谢你的收听，下期再见  ',
+      },
     });
 
     expect(normalized.tts.voices.host).toBe('zh-CN-XiaoyiNeural');
     expect(normalized.tts.voices.guest).toBe('zh-CN-YunyangNeural');
     expect(normalized.tts.speed).toBe(1.1);
     expect(normalized.timing.qaGap).toBe(600);
+    expect(normalized.transition.introText).toBe('欢迎收听本期节目');
+    expect(normalized.transition.outroText).toBe('感谢你的收听，下期再见');
   });
 });
