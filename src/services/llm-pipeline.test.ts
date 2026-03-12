@@ -219,12 +219,37 @@ function createResponses() {
 
 function createFakeClient(responses: unknown[]) {
   let index = 0;
+  const calls: Array<{
+    prompt: string;
+    options?: {
+      systemPrompt?: string;
+      model?: string;
+      temperature?: number;
+      maxTokens?: number;
+      stream?: boolean;
+      onProgress?: (chunk: string) => void;
+    };
+  }> = [];
 
   return {
     get callCount() {
       return index;
     },
-    async generateJSON<T>(): Promise<T> {
+    get calls() {
+      return calls;
+    },
+    async generateJSON<T>(
+      prompt: string,
+      options?: {
+        systemPrompt?: string;
+        model?: string;
+        temperature?: number;
+        maxTokens?: number;
+        stream?: boolean;
+        onProgress?: (chunk: string) => void;
+      },
+    ): Promise<T> {
+      calls.push({ prompt, options });
       const next = responses[index++];
       if (next instanceof Error) {
         throw next;
@@ -288,5 +313,22 @@ describe('LLMPipeline caching and persistence', () => {
     expect(JSON.parse(await readFile(stagePaths.structure, 'utf8')).segments).toHaveLength(4);
 
     await expect(readFile(stagePaths.script, 'utf8')).rejects.toThrow();
+  });
+
+  it('叙事结构阶段会使用流式 JSON 生成', async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), 'podcast-pipeline-'));
+    tempDirs.push(tempDir);
+    const stagePaths = createStagePaths(tempDir);
+    const fakeClient = createFakeClient(createResponses());
+    const pipeline = new LLMPipeline('test-key', 'test-model', undefined, fakeClient);
+
+    await pipeline.process(createPreprocessedData(), { stagePaths });
+
+    expect(fakeClient.calls[0]?.options?.stream).toBe(true);
+    expect(fakeClient.calls[1]?.options?.stream).toBe(true);
+    expect(fakeClient.calls[2]?.options?.stream).toBe(true);
+    expect(fakeClient.calls[3]?.options?.stream).toBe(true);
+    expect(typeof fakeClient.calls[2]?.options?.onProgress).toBe('function');
+    expect(typeof fakeClient.calls[3]?.options?.onProgress).toBe('function');
   });
 });

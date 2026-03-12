@@ -312,6 +312,7 @@ export class LLMPipeline {
                   model: this.model,
                   temperature: 0.2,
                   maxTokens: 3000,
+                  stream: true,
                 },
               ),
             {
@@ -464,6 +465,7 @@ export class LLMPipeline {
             model: this.model,
             temperature: 0.25,
             maxTokens: 32000,
+            stream: true,
           }),
         {
           retries: attempts - 1,
@@ -566,6 +568,8 @@ export class LLMPipeline {
       }
 
       const attempts = Math.max(1, options.retries);
+      let charCount = 0;
+      let lastUpdateTime = Date.now();
       const response = await pRetry(
         () =>
           this.llmClient.generateJSON<NarrativeStructureStageResult>(prompt, {
@@ -573,6 +577,17 @@ export class LLMPipeline {
             model: this.model,
             temperature: 0.35,
             maxTokens: 2500,
+            stream: true,
+            onProgress: (chunk: string) => {
+              charCount += chunk.length;
+              const now = Date.now();
+              if (now - lastUpdateTime > 500) {
+                logger.updateSpinner(
+                  `阶段 2.3/4：LLM 正在设计叙事结构... (已生成 ${charCount} 字符)`,
+                );
+                lastUpdateTime = now;
+              }
+            },
           }),
         {
           retries: attempts - 1,
@@ -588,6 +603,8 @@ export class LLMPipeline {
               `结构生成失败（第 ${error.attemptNumber}/${attempts} 次尝试），` +
               `${error.retriesLeft} 次重试剩余，${delayText}`
             );
+            charCount = 0;
+            lastUpdateTime = Date.now();
           },
         },
       );

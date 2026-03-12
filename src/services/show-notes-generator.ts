@@ -16,6 +16,8 @@ interface JSONLLMClient {
       temperature?: number;
       maxTokens?: number;
       timeout?: number;
+      stream?: boolean;
+      onProgress?: (chunk: string) => void;
     },
   ): Promise<T>;
 }
@@ -42,6 +44,7 @@ export class ShowNotesGenerator {
         model: this.model,
         temperature: 0.4,
         maxTokens: 1200,
+        stream: true,
       });
 
       const showNotes = this.normalizeShowNotes(draft, script);

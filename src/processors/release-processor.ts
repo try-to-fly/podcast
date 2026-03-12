@@ -7,12 +7,26 @@ import { LLMClient } from './llm/client.js';
 import { buildScriptGenerationPrompt } from './llm/prompts.js';
 import { logger } from '../utils/logger.js';
 
-export class ReleaseProcessor extends BaseProcessor<RawReleaseData, PodcastScript> {
-  private llmClient: LLMClient;
+interface JSONLLMClient {
+  generateJSON<T>(
+    prompt: string,
+    options?: {
+      model?: string;
+      temperature?: number;
+      maxTokens?: number;
+      timeout?: number;
+      stream?: boolean;
+      onProgress?: (chunk: string) => void;
+    },
+  ): Promise<T>;
+}
 
-  constructor(apiKey: string, baseUrl?: string) {
+export class ReleaseProcessor extends BaseProcessor<RawReleaseData, PodcastScript> {
+  private llmClient: JSONLLMClient;
+
+  constructor(apiKey: string, baseUrl?: string, llmClient?: JSONLLMClient) {
     super();
-    this.llmClient = new LLMClient(apiKey, baseUrl);
+    this.llmClient = llmClient || new LLMClient(apiKey, baseUrl);
   }
 
   async process(input: RawReleaseData): Promise<PodcastScript> {
@@ -25,7 +39,8 @@ export class ReleaseProcessor extends BaseProcessor<RawReleaseData, PodcastScrip
       // 调用 LLM 生成脚本
       const script = await this.llmClient.generateJSON<PodcastScript>(prompt, {
         model: 'gpt-4-turbo-preview',
-        temperature: 0.7
+        temperature: 0.7,
+        stream: true,
       });
 
       // 验证脚本格式

@@ -44,7 +44,7 @@ export class LLMClient {
     stream?: boolean;
     onProgress?: (chunk: string) => void;
   }): Promise<T> {
-    if (options?.stream) {
+    if (options?.stream ?? true) {
       return this.generateJSONStream<T>(prompt, options);
     }
 

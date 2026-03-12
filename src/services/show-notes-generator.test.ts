@@ -37,8 +37,13 @@ function createScript(): PodcastScript {
 
 describe('ShowNotesGenerator', () => {
   it('会生成并归一化 show notes', async () => {
+    const calls: Array<{ options?: { stream?: boolean } }> = [];
     const fakeClient = {
-      async generateJSON<T>() {
+      async generateJSON<T>(
+        _prompt?: string,
+        options?: { stream?: boolean },
+      ) {
+        calls.push({ options });
         return {
           title: '升级前先看这几件事',
           overview: '这期聚焦升级时最该先检查的认证、配置和协作链路。',
@@ -54,6 +59,7 @@ describe('ShowNotesGenerator', () => {
     expect(result.title).toBe('升级前先看这几件事');
     expect(result.highlights).toHaveLength(3);
     expect(Number.isNaN(new Date(result.generatedAt).getTime())).toBe(false);
+    expect(calls[0]?.options?.stream).toBe(true);
 
     const text = generator.renderText(result);
     expect(text).toContain('本期重点');

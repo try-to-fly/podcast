@@ -24,6 +24,8 @@ interface JSONLLMClient {
       model?: string;
       temperature?: number;
       maxTokens?: number;
+      stream?: boolean;
+      onProgress?: (chunk: string) => void;
     },
   ): Promise<T>;
 }
@@ -83,6 +85,7 @@ export class LLMFilterService {
         model: this.model,
         temperature: 0.2,
         maxTokens: 4000,
+        stream: true,
       });
 
       const batchEvaluations: LLMFilterEvaluation[] = [];
